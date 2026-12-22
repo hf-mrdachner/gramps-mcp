@@ -13,6 +13,7 @@ from ._privacy_local import (  # noqa: F401 - re-exported
     _extract_birth_year,
     _is_living_local,
     _event_owners,
+    _is_birth,
     is_privacy_mode,
     person_name,
     year_only_date,
@@ -186,15 +187,15 @@ class PrivacyFilter:
                 self._cache[key] = True
         return self._cache[key]
 
-    async def _web_backlinks(self, api_call: ApiCalls, handle: str) -> dict:
-        """Fetch the objects referencing an event or note from Gramps Web."""
+    async def _web_backlinks(self, api_call: ApiCalls, handle: str) -> tuple:
+        """Fetch an event or note and the objects referencing it from Gramps Web."""
         data = await self._client.make_api_call(
             api_call,
             tree_id=self._tree_id,
             handle=handle,
             params={"extend": "backlinks", "backlinks": True},
         )
-        return data.get("extended", {}).get("backlinks", {})
+        return data, data.get("extended", {}).get("backlinks", {})
 
     async def _web_family_living(self, family: dict, check=any) -> bool:
         """Return True if any partner (or, with check=all, each one) is living."""
@@ -207,11 +208,11 @@ class PrivacyFilter:
 
     async def _web_event_private(self, handle: str, check=any) -> bool:
         """Web counterpart of LocalPrivacy.event_private."""
-        backlinks = await self._web_backlinks(ApiCalls.GET_EVENT, handle)
+        event, backlinks = await self._web_backlinks(ApiCalls.GET_EVENT, handle)
         entries = [
             (kind, obj) for kind in ("person", "family") for obj in backlinks.get(kind, [])
         ]
-        for kind, obj in _event_owners(entries, handle):
+        for kind, obj in _event_owners(entries, handle, _is_birth(event)):
             if kind == "person" and await self.living(obj):
                 return True
             if kind == "family" and await self._web_family_living(obj, check):
@@ -224,7 +225,7 @@ class PrivacyFilter:
 
     async def _web_note_private(self, handle: str) -> bool:
         """Web counterpart of LocalPrivacy.note_private."""
-        backlinks = await self._web_backlinks(ApiCalls.GET_NOTE, handle)
+        _, backlinks = await self._web_backlinks(ApiCalls.GET_NOTE, handle)
         found = [await self.living(p) for p in backlinks.get("person", [])]
         for family in backlinks.get("family", []):
             found.append(await self._web_family_living(family))

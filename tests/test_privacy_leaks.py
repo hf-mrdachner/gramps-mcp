@@ -583,3 +583,81 @@ async def test_hidden_citations_do_not_make_a_biography_unsourced(
     text = (await prepare_biography_tool({"gramps_id": "I0001"}))[0].text
     assert "He married [Living] in 1975." in text
     assert ("{{Unsourced}}" in text) is unsourced, text
+
+
+@pytest.mark.parametrize("role", [{"value": 14, "string": ""}, {"value": 0, "string": "Kind"}])
+@pytest.mark.parametrize("index", [0, -1])
+async def test_birth_counts_as_own_without_the_stored_index(leak_db, role, index):
+    """Writes set birth_ref_index only for the role Primary."""
+    ref = {**_eref("h_ev_birth_jane"), "role": {"_class": "EventRoleType", **role}}
+    conn = sqlite3.connect(leak_db)
+    with conn:
+        _update(conn, "person", "h_pe_jane",
+                event_ref_list=[ref], birth_ref_index=index)
+        _update(conn, "person", "h_pe_old",
+                event_ref_list=[_eref("h_ev_birth_old"), _eref("h_ev_birth_jane")])
+    conn.close()
+    text = (await details.get_event_tool({"gramps_id": "E0003"}))[0].text
+    assert not _leaks(text), text
+
+
+async def test_web_birth_with_child_role_is_hidden(monkeypatch):
+    monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
+    people = [
+        {"handle": handle, "event_ref_list": [{"ref": "e", "role": role}]}
+        for handle, role in (("alive", "Child"), ("dead", "Primary"))
+    ]
+    event = {"handle": "e", "type": "Birth", "place": "x",
+             "extended": {"backlinks": {"person": people}}}
+    client = _WebPeopleStub({ApiCalls.GET_EVENT: event})
+    shown = privacy.PrivacyFilter(client, "t")
+    assert (await shown.event(event))["place"] == ""
+
+
+async def test_damaged_record_hides_only_what_may_be_private(leak_db):
+    """Notes of sources stay visible, shared events with the damaged one do not."""
+    conn = sqlite3.connect(leak_db)
+    with conn:
+        _clone(conn, "note", "h_no_john", "h_no_source", "N0010")
+        _update(conn, "source", "h_so_civil", note_list=["h_no_source"])
+        # Jane shares John's death event, then her record gets damaged
+        _update(conn, "person", "h_pe_jane", event_ref_list=[_eref("h_ev_birth_john")])
+        conn.execute(
+            "UPDATE person SET json_data=json_data || '}' WHERE handle='h_pe_jane'"
+        )
+    conn.close()
+    from gramps_mcp.client import get_client
+
+    local = privacy.LocalPrivacy(get_client()._db._conn)
+    assert local.note_private("h_no_source") is False
+    assert local.note_private("h_no_jane") is True
+    assert local.event_private("h_ev_birth_john") is True
+    assert local.event_private("h_ev_death_john") is False
+
+
+def _birth(handle, role, year):
+    event = {"type": "Birth", "date": {"dateval": [0, 0, year, False]}}
+    return {"ref": handle, "role": role}, event
+
+
+@pytest.mark.parametrize(
+    "births,year",
+    [
+        ([("Child", 1800)], 1800),
+        ([("Kind", 1800)], 1800),
+        ([("Hebamme", 1915), ("Primary", 1890)], 1890),
+        ([("Father", 1800)], None),
+    ],
+)
+def test_birth_year_comes_from_the_own_birth(births, year):
+    pairs = [_birth(f"e{i}", *birth) for i, birth in enumerate(births)]
+    events = {ref["ref"]: event for ref, event in pairs}
+    person = {"birth_ref_index": -1, "event_ref_list": [ref for ref, _ in pairs]}
+    assert privacy._extract_birth_year(person, events.get) == year
+
+
+def test_stale_birth_index_is_ignored():
+    events = {"e": {"type": "Residence", "date": {"dateval": [0, 0, 1890, False]}}}
+    person = {"birth_ref_index": 0, "event_ref_list": [{"ref": "e", "role": "Primary"}]}
+    assert privacy._extract_birth_year(person, events.get) is None
+    assert privacy._is_living_local(person, events.get) is True
