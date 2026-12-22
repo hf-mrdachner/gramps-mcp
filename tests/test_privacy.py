@@ -204,7 +204,8 @@ class TestRedactIfLiving:
         monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
         person = _person(birth_year=1950, death_ref_index=1)
         person.update({"handle": "x", "primary_name": {"first_name": "John",
-            "surname_list": [{"surname": "Smith"}]}, "event_ref_list": [],
+            "surname_list": [{"surname": "Smith"}]},
+            "event_ref_list": [{"ref": "h_ev_birth_john"}, {"ref": "h_ev_death_john"}],
             "note_list": [], "media_list": []})
         result = await redact_if_living(person, sqlite_client, "default")
         assert result["primary_name"]["first_name"] == "John"
@@ -374,3 +375,55 @@ def test_instructions_work_with_incomplete_web_config(monkeypatch):
     monkeypatch.delenv("GRAMPS_USERNAME", raising=False)
     monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
     assert "Privacy mode: ON" in build_instructions()
+
+
+@pytest.mark.parametrize(
+    "calendar,year,earliest,latest",
+    [
+        (0, 1900, 1900, 1900),
+        (2, 5740, 1979, 1980),  # Hebrew
+        (3, 8, 1799, 1800),  # French Republican
+        (4, 1359, 1980, 1981),  # Persian
+        (5, 1400, 1979, 1981),  # Islamic
+    ],
+)
+def test_birth_year_is_converted_to_gregorian(calendar, year, earliest, latest):
+    event = {"date": {"calendar": calendar, "dateval": [1, 1, year, False]}}
+    person = {"birth_ref_index": 0, "extended": {"events": [event]}}
+    assert earliest <= _extract_birth_year(person) <= latest
+
+
+def test_unknown_calendar_counts_as_unknown_year():
+    event = {"date": {"calendar": 99, "dateval": [1, 1, 1400, False]}}
+    assert _extract_birth_year({"birth_ref_index": 0, "extended": {"events": [event]}}) is None
+
+
+@pytest.mark.parametrize(
+    "attributes,expected",
+    [
+        ({"val": "1900", "type": "from"}, 1950),
+        ({"val": "1900", "type": "to"}, 1900),
+        ({"val": "1400", "cformat": "Islamic"}, 1980),
+    ],
+)
+def test_xml_dates_keep_modifier_and_calendar(attributes, expected):
+    from xml.etree.ElementTree import Element
+
+    from gramps_mcp._gramps_parsers import _parse_date
+
+    event = {"date": _parse_date(Element("dateval", attributes))}
+    person = {"birth_ref_index": 0, "extended": {"events": [event]}}
+    assert _extract_birth_year(person) == expected
+
+
+def test_xml_person_ignores_death_with_other_role():
+    from xml.etree.ElementTree import fromstring
+
+    from gramps_mcp._gramps_parsers import _parse_person
+
+    events = {"b": {"type": "Birth"}, "d": {"type": "Death"}}
+    person = _parse_person(fromstring(
+        '<person handle="_p" id="I1"><eventref hlink="d" role="Witness"/>'
+        '<eventref hlink="b" role="Primary"/></person>'
+    ), events)
+    assert (person["birth_ref_index"], person["death_ref_index"]) == (1, -1)

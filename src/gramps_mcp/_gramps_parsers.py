@@ -48,7 +48,12 @@ def _text(el, child_tag: str, default: str = "") -> str:
 # ---------------------------------------------------------------------------
 
 _QUALITY = {"estimated": 1, "calculated": 2}
-_MODIFIER = {"before": 1, "after": 2, "about": 3}
+_MODIFIER = {"before": 1, "after": 2, "about": 3, "from": 7, "to": 8}
+# "cformat" attribute -> Gramps calendar number
+_CALENDAR = {
+    "Gregorian": 0, "Julian": 1, "Hebrew": 2, "French Republican": 3,
+    "Persian": 4, "Islamic": 5, "Swedish": 6,
+}
 
 
 def _split_date(val: str):
@@ -73,6 +78,7 @@ def _parse_date(el) -> Dict:
       string: str (pre-formatted fallback or empty)
     """
     t = _tag(el)
+    calendar = _CALENDAR.get(el.get("cformat", "Gregorian"), -1)
 
     if t == "dateval":
         y, m, d = _split_date(el.get("val", ""))
@@ -81,6 +87,7 @@ def _parse_date(el) -> Dict:
             "modifier": _MODIFIER.get(el.get("type", ""), 0),
             "quality": _QUALITY.get(el.get("quality", ""), 0),
             "string": "",
+            "calendar": calendar,
         }
 
     if t == "daterange":
@@ -92,6 +99,7 @@ def _parse_date(el) -> Dict:
             "modifier": 4,  # between
             "quality": _QUALITY.get(el.get("quality", ""), 0),
             "string": f"between {start} and {stop}" if start else "",
+            "calendar": calendar,
         }
 
     if t == "datespan":
@@ -103,6 +111,7 @@ def _parse_date(el) -> Dict:
             "modifier": 5,  # from...to
             "quality": _QUALITY.get(el.get("quality", ""), 0),
             "string": f"from {start} to {stop}" if start else "",
+            "calendar": calendar,
         }
 
     if t == "datestr":
@@ -259,6 +268,9 @@ def _parse_person(el, events_by_handle: Dict) -> Dict:
     birth_ref_index = -1
     death_ref_index = -1
     for i, eref in enumerate(event_ref_list):
+        # Reason: a witness of a death or burial has not died.
+        if eref["role"] not in ("", "Primary"):
+            continue
         etype = events_by_handle.get(eref["ref"], {}).get("type", "")
         if birth_ref_index == -1 and etype == "Birth":
             birth_ref_index = i

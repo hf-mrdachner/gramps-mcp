@@ -160,7 +160,7 @@ def _normalize(obj: Any) -> Any:
     Recursively convert Gramps internal JSON to our flat dict format.
 
     - Typed sub-objects (EventType, etc.) become plain strings.
-    - Date objects are reshaped to ``{dateval, modifier, quality, string}``.
+    - Date objects are reshaped to ``{dateval, modifier, quality, string, calendar}``.
     - ``_class`` keys are removed from all other dicts.
 
     Args:
@@ -185,6 +185,8 @@ def _normalize(obj: Any) -> Any:
             "modifier": obj.get("modifier", 0),
             "quality": obj.get("quality", 0),
             "string": obj.get("text", ""),
+            # Reason: needed to compare years, and lost on write if left out.
+            "calendar": obj.get("calendar", 0),
         }
 
     return {k: _normalize(v) for k, v in obj.items() if k != "_class"}
@@ -893,7 +895,8 @@ def _compute_birth_death_indices(conn: Any, event_ref_list: List[Dict]) -> Tuple
     Scan event_ref_list and return the first Birth (12) and Death (13) indices.
 
     Queries the event table for each ref handle to determine event type.
-    Returns -1 for types not found.
+    Returns -1 for types not found. Only references with the role Primary count,
+    as in Gramps: an informant of a death has not died.
 
     Args:
         conn: Open sqlite3.Connection.
@@ -908,7 +911,9 @@ def _compute_birth_death_indices(conn: Any, event_ref_list: List[Dict]) -> Tuple
         if not isinstance(eref, dict):
             continue
         handle = eref.get("ref")
-        if not handle:
+        role = eref.get("role", 1)
+        role = role.get("value", 1) if isinstance(role, dict) else role
+        if not handle or role not in (1, "Primary"):
             continue
         row = conn.execute(
             "SELECT json_data FROM event WHERE handle = ?",  # noqa: S608

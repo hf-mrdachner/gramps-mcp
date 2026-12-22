@@ -264,7 +264,9 @@ def prepare_biography(
         ]:
             for ref in refs:
                 handle = ref.get("ref", "")
-                if handle in event_rows and privacy.event_private(handle):
+                if handle not in event_rows or "sources_hidden" in event_rows[handle]:
+                    continue  # Reason: an event can be reached more than once
+                if privacy.event_private(handle):
                     # Reason: keep only type and year; citations can name the person.
                     shown = {
                         "type": event_rows[handle].get("type"),

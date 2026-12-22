@@ -64,6 +64,64 @@ def year_only_date(date: Optional[dict]) -> dict:
     }
 
 
+# Roles of somebody else's event (built-in Gramps roles as int and string).
+_OTHER_ROLES = {
+    2, 3, 4, 7, 9, 10, 11, 12, 13, 15, 16, 17, 18,
+    "Clergy", "Celebrant", "Aide", "Witness", "Informant", "Godparent", "Father",
+    "Mother", "Parent", "Multiple birth", "Friend", "Neighbor", "Officiator",
+}
+_OWN_ROLES = {-1, 1, "Unknown", "Primary", ""}
+_BIRTH_TYPES = {12, "Birth"}
+_DEATH_TYPES = {13, 19, 24, "Death", "Burial", "Cremation"}
+
+
+def _type_value(value):
+    """Return the int or string behind a raw or normalised Gramps type."""
+    return value.get("value") if isinstance(value, dict) else value
+
+
+def _role(ref: dict):
+    """Return the role of an event reference; a missing one means Primary."""
+    role = _type_value(ref.get("role", 1))
+    return 1 if role is None else role
+
+
+def _own_events(person: dict, get_event: Callable, types: set, roles: set) -> List[dict]:
+    """Return the person's events of the given types and roles."""
+    found = []
+    for ref in person.get("event_ref_list") or []:
+        if _role(ref) in roles:
+            event = get_event(ref.get("ref", ""))
+            if event and _type_value(event.get("type")) in types:
+                found.append(event)
+    return found
+
+
+def _is_deceased(person: dict, get_event: Optional[Callable]) -> bool:
+    """
+    Return True if the person has a death (or burial) event of their own.
+
+    Reason: the stored death_ref_index alone is no proof. It can be out of date
+    or point to a death at which the person was only an informant.
+    """
+    if get_event:
+        return bool(_own_events(person, get_event, _DEATH_TYPES, _OWN_ROLES))
+    index = person.get("death_ref_index", -1)
+    refs = person.get("event_ref_list") or []
+    return index >= 0 and (index >= len(refs) or _role(refs[index]) in _OWN_ROLES)
+
+
+# Upper estimates for converting years to Gregorian, by Gramps calendar number.
+_TO_GREGORIAN = {
+    0: lambda year: year,  # Gregorian
+    1: lambda year: year,  # Julian
+    2: lambda year: year - 3760,  # Hebrew
+    3: lambda year: year + 1792,  # French Republican
+    4: lambda year: year + 622,  # Persian
+    5: lambda year: int(year * 0.970229 + 622.6),  # Islamic (lunar years)
+    6: lambda year: year,  # Swedish
+}
+
 # Date modifiers without an end date, and the years Gramps itself adds to them
 # (default of its "behavior.date-after-range" setting).
 _OPEN_ENDED = (2, 7)  # after, from
@@ -71,7 +129,7 @@ _OPEN_ENDED_YEARS = 50
 
 
 def _latest_year(date: dict) -> Optional[int]:
-    """Return the latest year a Gramps date can mean, or None if unknown."""
+    """Return the latest Gregorian year a date can mean, or None if unknown."""
     dateval = date.get("dateval") or []
     # Reason: ranges and spans hold a second [day, month, year] at index 4.
     years = [
@@ -79,10 +137,11 @@ def _latest_year(date: dict) -> Optional[int]:
         for i in (2, 6)
         if len(dateval) > i and isinstance(dateval[i], int) and dateval[i] > 0
     ]
-    if not years:
+    convert = _TO_GREGORIAN.get(date.get("calendar") or 0)
+    if not years or convert is None:
         return None
     extra = _OPEN_ENDED_YEARS if date.get("modifier") in _OPEN_ENDED else 0
-    return max(years) + extra
+    return convert(max(years)) + extra
 
 
 def _extract_birth_year(
@@ -99,6 +158,11 @@ def _extract_birth_year(
     Returns:
         Optional[int]: Birth year, or None if not determinable.
     """
+    if get_event:
+        # Reason: like the death index, the stored birth index can be wrong.
+        births = _own_events(person_data, get_event, _BIRTH_TYPES, _OWN_ROLES | {0, 14})
+        if births:
+            return _latest_year(births[0].get("date") or {})
     birth_ref_index = person_data.get("birth_ref_index", -1)
     if birth_ref_index < 0:
         return None
@@ -120,7 +184,7 @@ def _is_living_local(person_data: dict, get_event: Optional[Callable] = None) ->
     """
     Determine living status from person data without API calls.
 
-    Rule: deceased if death_ref_index >= 0. Potentially alive if birth year is
+    Rule: deceased if there is a death event. Potentially alive if birth year is
     within the last 120 years. Conservative (living) when birth year is unknown.
 
     Args:
@@ -130,7 +194,7 @@ def _is_living_local(person_data: dict, get_event: Optional[Callable] = None) ->
     Returns:
         bool: True if the person should be treated as living.
     """
-    if person_data.get("death_ref_index", -1) >= 0:
+    if _is_deceased(person_data, get_event):
         return False
     birth_year = _extract_birth_year(person_data, get_event)
     if birth_year is not None:
@@ -146,17 +210,16 @@ def _refs(items: Optional[Iterable]) -> List[str]:
 def _owns_event(obj: dict, event_handle: str) -> bool:
     """Return True if a person/family references the event as a principal."""
     refs = obj.get("event_ref_list") or []
-    # Reason: a person's birth is their own event whatever role was entered.
     birth_index = obj.get("birth_ref_index", -1)
-    if 0 <= birth_index < len(refs) and refs[birth_index].get("ref") == event_handle:
-        return True
-    for ref in refs:
-        if ref.get("ref") == event_handle:
-            role = ref.get("role", "")
-            if isinstance(role, dict):
-                role = role.get("value", 1)
-            if role in _PRINCIPAL_ROLES:
-                return True
+    for index, ref in enumerate(refs):
+        if ref.get("ref") != event_handle:
+            continue
+        role = _role(ref)
+        # Reason: a birth can be the person's own despite a custom role.
+        if role in _PRINCIPAL_ROLES or (
+            index == birth_index and role not in _OTHER_ROLES
+        ):
+            return True
     return False
 
 
@@ -203,12 +266,18 @@ class _OwnerIndex:
     def __init__(self, load: Callable):
         """
         Args:
-            load (Callable): Returns all objects of a given type.
+            load (Callable): Returns all objects of a given type, with None in
+                place of those that cannot be read.
         """
+        # True if some owners are unknown because their record is damaged
+        self.incomplete = False
         self.events: dict = {}
         self.notes: dict = {}
         for table in ("person", "family", "event"):
             for obj in load(table):
+                if obj is None:
+                    self.incomplete = True
+                    continue
                 entry = (table, {k: obj[k] for k in _INDEXED_FIELDS if k in obj})
                 for handle in _refs(obj.get("event_ref_list")):
                     self.events.setdefault(handle, []).append(entry)
@@ -278,14 +347,14 @@ class LocalPrivacy:
             logger.warning("Unreadable %s record %s", table, handle)
             return {"handle": handle}
 
-    def _all(self, table: str) -> Iterable[dict]:
-        """Return all objects of one type."""
+    def _all(self, table: str) -> Iterable[Optional[dict]]:
+        """Return all objects of one type, None for each unreadable one."""
         if self._conn is None:
             return self._xml_db.all(table)
-        return self._readable_rows(table)
+        return self._rows(table)
 
-    def _readable_rows(self, table: str) -> Iterable[dict]:
-        """Yield all rows of a table, skipping those with damaged JSON."""
+    def _rows(self, table: str) -> Iterable[Optional[dict]]:
+        """Yield all rows of a table, None for those with damaged JSON."""
         rows = self._conn.execute(
             f"SELECT handle, json_data FROM {table}"  # noqa: S608
         )
@@ -293,8 +362,8 @@ class LocalPrivacy:
             try:
                 obj = json.loads(row[1])
             except ValueError:
-                logger.warning("Skipping unreadable %s record %s", table, row[0])
-                continue
+                logger.warning("Unreadable %s record %s", table, row[0])
+                obj = None
             yield obj
 
     def _index(self) -> _OwnerIndex:
@@ -329,11 +398,13 @@ class LocalPrivacy:
 
     def _owned_by(self, handle: str, family_check: Callable) -> bool:
         """Return True if a living person, or a matching family, owns the event."""
+        index = self._index()
+        entries = index.events.get(handle, [])
+        if index.incomplete and not any(_owns_event(o, handle) for _, o in entries):
+            return True  # Reason: it may belong to a person who cannot be read
         return any(
             self.person_living(obj) if table == "person" else family_check(obj)
-            for table, obj in _event_owners(
-                self._index().events.get(handle, []), handle
-            )
+            for table, obj in _event_owners(entries, handle)
         )
 
     def event_private(self, handle: str) -> bool:
@@ -355,7 +426,10 @@ class LocalPrivacy:
             "family": self.family_living,
             "event": lambda event: self.event_private(event.get("handle", "")),
         }
-        owners = self._index().notes.get(handle, [])
+        index = self._index()
+        owners = index.notes.get(handle, [])
+        if not owners and index.incomplete:
+            return True  # Reason: it may belong to a person who cannot be read
         return bool(owners) and all(checks[table](obj) for table, obj in owners)
 
     def name(self, person: dict) -> str:

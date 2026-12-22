@@ -284,16 +284,16 @@ async def test_owner_index_follows_database_writes(leak_db):
 
     local = privacy.LocalPrivacy(get_client()._db._conn)
     assert local.event_private("h_ev_birth_jane") is True
-    assert local.event_private("h_ev_death_john") is False
+    assert local.event_private("h_ev_birth_john") is False
     other = sqlite3.connect(leak_db)
     with other:
         _update(other, "person", "h_pe_child",
-                event_ref_list=[_eref("h_ev_death_john")], birth_ref_index=-1)
+                event_ref_list=[_eref("h_ev_birth_john")], birth_ref_index=-1)
     other.close()
-    assert local.event_private("h_ev_death_john") is True
+    assert local.event_private("h_ev_birth_john") is True
     with local._conn:
         _update(local._conn, "person", "h_pe_child", event_ref_list=[])
-    assert local.event_private("h_ev_death_john") is False
+    assert local.event_private("h_ev_birth_john") is False
 
 
 class _WebStub:
@@ -449,8 +449,8 @@ def test_web_report_options_replace_living_names(monkeypatch, mode, expected):
     assert privacy.report_privacy_options().get("living_people") == expected
 
 
-@pytest.mark.parametrize("role", [{"value": 0, "string": "Kind"}, {"value": 3, "string": ""}])
-async def test_living_persons_event_with_unusual_role_is_hidden(leak_db, role):
+async def test_living_persons_birth_with_custom_role_is_hidden(leak_db):
+    role = {"value": 0, "string": "Kind"}
     conn = sqlite3.connect(leak_db)
     with conn:
         ref = {**_eref("h_ev_birth_jane"), "role": {"_class": "EventRoleType", **role}}
@@ -492,16 +492,89 @@ async def test_unreadable_row_does_not_hide_everything(leak_db):
     local = privacy.LocalPrivacy(get_client()._db._conn)
     assert local.event_private("h_ev_death_john") is False
     assert local.event_private("h_ev_birth_jane") is True
+    # Without a readable owner the event or note may be a living person's
+    assert local.event_private("h_ev_birth_child") is True
     # A partner who cannot be read may be living
     assert local.family_living({"father_handle": "h_pe_child"}) is True
 
 
+async def test_note_of_unreadable_person_is_hidden(leak_db):
+    conn = sqlite3.connect(leak_db)
+    with conn:
+        conn.execute("UPDATE person SET json_data='{broken' WHERE handle='h_pe_jane'")
+    conn.close()
+    from gramps_mcp.client import get_client
+
+    local = privacy.LocalPrivacy(get_client()._db._conn)
+    assert local.note_private("h_no_jane") is True
+    assert local.event_private("h_ev_birth_jane") is True
+    assert local.note_private("h_no_john") is False
+
+
+async def test_living_father_does_not_hide_birth_of_deceased_child(leak_db):
+    """Old data: birth_ref_index can point to a birth with the role Father."""
+    father = {**_eref("h_ev_birth_john", role_val=11)}
+    conn = sqlite3.connect(leak_db)
+    with conn:
+        _update(conn, "person", "h_pe_child",
+                event_ref_list=[father], birth_ref_index=0)
+    conn.close()
+    text = (await details.get_event_tool({"gramps_id": "E0001"}))[0].text
+    assert "15 June 1950" in text
+
+
+async def test_informant_of_a_death_stays_living(leak_db):
+    """A linked death counts only for the person who died."""
+    conn = sqlite3.connect(leak_db)
+    refs = [_eref("h_ev_birth_jane"), _eref("h_ev_death_john", role_val=9)]
+    with conn:
+        _update(conn, "person", "h_pe_jane", event_ref_list=refs, death_ref_index=1)
+    conn.close()
+    for case in ("get_person_living", "find_person", "ancestors", "get_event"):
+        tool, args = CASES[case]
+        text = (await tool(dict(args)))[0].text
+        assert not _leaks(text), text
+
+
+async def test_add_event_with_other_role_does_not_set_the_indices(leak_db):
+    from gramps_mcp.client import get_client
+
+    get_client()
+    await link_edit.add_event_to_person_tool(
+        person_handle="h_pe_jane", event_handle="h_ev_death_john", role="Informant"
+    )
+    conn = sqlite3.connect(leak_db)
+    data = json.loads(conn.execute(
+        "SELECT json_data FROM person WHERE handle='h_pe_jane'"
+    ).fetchone()[0])
+    conn.close()
+    assert "h_ev_death_john" in [r["ref"] for r in data["event_ref_list"]]
+    assert (data["birth_ref_index"], data["death_ref_index"]) == (0, -1)
+
+
+async def test_wrong_death_index_does_not_change_the_living_status(leak_db):
+    """The stored positions can be stale; the events themselves decide."""
+    conn = sqlite3.connect(leak_db)
+    with conn:
+        _update(conn, "person", "h_pe_jane", death_ref_index=7)
+        _update(conn, "person", "h_pe_john", death_ref_index=-1)
+    conn.close()
+    from gramps_mcp.client import get_client
+
+    local = privacy.LocalPrivacy(get_client()._db._conn)
+    assert local.person_living(local.get("person", "h_pe_jane")) is True
+    assert local.person_living(local.get("person", "h_pe_john")) is False
+
+
+@pytest.mark.parametrize("twice", [True, False])
 @pytest.mark.parametrize("cited,unsourced", [(True, False), (False, True)])
 async def test_hidden_citations_do_not_make_a_biography_unsourced(
-    leak_db, cited, unsourced
+    leak_db, cited, unsourced, twice
 ):
     conn = sqlite3.connect(leak_db)
     with conn:
+        if twice:
+            _update(conn, "person", "h_pe_john", family_list=["h_fa_smith", "h_fa_two"])
         for handle in ("h_ev_birth_john", "h_ev_death_john"):
             _update(conn, "event", handle, citation_list=["h_ci_birth"])
         _update(conn, "event", "h_ev_marriage",
