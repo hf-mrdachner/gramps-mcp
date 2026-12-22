@@ -29,6 +29,8 @@ from typing import Dict, List
 
 from mcp.types import TextContent
 
+from ..privacy import privacy_status_line
+
 from ..client import (
     GrampsAPIError,
     close_database,
@@ -121,6 +123,7 @@ async def open_database_tool(arguments: Dict) -> List[TextContent]:
         lines = [
             f"Database opened in {mode} mode.",
             f"Path: {path}",
+            privacy_status_line(),
         ]
         if locked_by and "gramps_mcp" not in locked_by:
             lines.append(

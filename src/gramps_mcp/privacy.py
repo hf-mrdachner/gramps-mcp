@@ -149,3 +149,53 @@ async def redact_if_living(person_data: dict, client, tree_id: str) -> dict:
     if not await is_living(person_data, client, tree_id):
         return person_data
     return redact_person(person_data)
+
+
+# Reason: kept in sync manually with the redact_if_living call sites until #70
+# closes the remaining leaks; then this list shrinks to "all person output".
+_FILTERED_TOOLS = "get_person (header + relations), get_family, person hits in find_anything"
+_UNFILTERED_OUTPUT = (
+    "get_person TIMELINE section (event dates/places), alternate names, "
+    "get_event participants, get_dna_matches, get_ancestors/get_descendants reports, "
+    "get_note/get_citation/get_place, merge/duplicate tools, prepare_biography, "
+    "delete_object labels, note free text"
+)
+
+
+def privacy_status_line() -> str:
+    """
+    One-line privacy status for tool output (e.g. open_database).
+
+    Returns:
+        str: "Privacy mode: ON (...)" or "Privacy mode: OFF".
+    """
+    if not is_privacy_mode():
+        return "Privacy mode: OFF — living persons are NOT redacted."
+    return (
+        "Privacy mode: ON — partial: only "
+        f"{_FILTERED_TOOLS} are redacted (see #70)."
+    )
+
+
+def privacy_instructions() -> str:
+    """
+    Privacy paragraph for the MCP server instructions.
+
+    Returns:
+        str: Explanation of what privacy mode does and does not cover.
+    """
+    if not is_privacy_mode():
+        return (
+            "Privacy mode: OFF (GRAMPS_PRIVACY_MODE not 'true'). Living persons' "
+            "names, dates and places are returned unredacted by every tool."
+        )
+    return (
+        "Privacy mode: ON (GRAMPS_PRIVACY_MODE=true), but PARTIAL.\n"
+        "Living = no death event and birth < 120 years ago, or no birth year. "
+        "Redaction replaces the name with [Living] and drops events, notes and "
+        "media; gramps_id, handle, gender and family links stay visible.\n"
+        f"Redacted only in: {_FILTERED_TOOLS}.\n"
+        f"NOT redacted: {_UNFILTERED_OUTPUT}.\n"
+        "Do not rely on it: refer to living persons by Gramps ID only, never "
+        "repeat their names or dates (see gramps-mcp issue #70)."
+    )

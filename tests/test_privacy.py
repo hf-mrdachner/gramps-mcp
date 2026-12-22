@@ -299,3 +299,36 @@ class TestFormatFamilyDetailPrivacy:
         from gramps_mcp.handlers.family_detail_handler import format_family_detail
         result = await format_family_detail(sqlite_client, "default", "h_fa_smith")
         assert "Jane" in result
+
+
+# ---------------------------------------------------------------------------
+# Status / instructions (#70)
+# ---------------------------------------------------------------------------
+
+class TestPrivacyStatus:
+    def test_status_line_off(self, monkeypatch):
+        from gramps_mcp.privacy import privacy_status_line
+        monkeypatch.delenv("GRAMPS_PRIVACY_MODE", raising=False)
+        assert privacy_status_line().startswith("Privacy mode: OFF")
+
+    def test_status_line_on_marks_partial(self, monkeypatch):
+        from gramps_mcp.privacy import privacy_status_line
+        monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
+        line = privacy_status_line()
+        assert line.startswith("Privacy mode: ON")
+        assert "partial" in line
+
+    def test_instructions_on_list_unfiltered_output(self, monkeypatch):
+        from gramps_mcp.privacy import privacy_instructions
+        monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
+        text = privacy_instructions()
+        assert "PARTIAL" in text
+        assert "TIMELINE" in text
+        assert "get_dna_matches" in text
+
+    def test_server_instructions_include_privacy(self, monkeypatch):
+        from gramps_mcp.server import build_instructions
+        monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
+        assert "Privacy mode: ON" in build_instructions()
+        monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "false")
+        assert "Privacy mode: OFF" in build_instructions()
