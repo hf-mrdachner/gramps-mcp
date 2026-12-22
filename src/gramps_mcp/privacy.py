@@ -12,7 +12,7 @@ from ._privacy_local import (  # noqa: F401 - re-exported
     LocalPrivacy,
     _extract_birth_year,
     _is_living_local,
-    _owns_event,
+    _event_owners,
     is_privacy_mode,
     person_name,
     year_only_date,
@@ -208,13 +208,13 @@ class PrivacyFilter:
     async def _web_event_private(self, handle: str, check=any) -> bool:
         """Web counterpart of LocalPrivacy.event_private."""
         backlinks = await self._web_backlinks(ApiCalls.GET_EVENT, handle)
-        for person in backlinks.get("person", []):
-            if _owns_event(person, handle) and await self.living(person):
+        entries = [
+            (kind, obj) for kind in ("person", "family") for obj in backlinks.get(kind, [])
+        ]
+        for kind, obj in _event_owners(entries, handle):
+            if kind == "person" and await self.living(obj):
                 return True
-        for family in backlinks.get("family", []):
-            if _owns_event(family, handle) and await self._web_family_living(
-                family, check
-            ):
+            if kind == "family" and await self._web_family_living(obj, check):
                 return True
         return False
 
@@ -290,13 +290,18 @@ class PrivacyFilter:
             return LIVING
         return format_date(year_only_date(event.get("date")))
 
-    async def timeline(self, items: Optional[list]) -> list:
+    async def timeline(self, items: Optional[list], subject_id: str = "") -> list:
         """
         Redact timeline items of a deceased person or of a family.
 
         Individual events of living relatives are dropped; shared family events
         stay listed without place and the living person's name, and with the
         year as their only date if one partner is deceased.
+
+        Args:
+            items (Optional[list]): Timeline items from make_api_call.
+            subject_id (str): Gramps ID of the deceased person whose timeline
+                this is; leave empty for the timeline of a family.
         """
         if not self.active:
             return items or []
@@ -305,10 +310,12 @@ class PrivacyFilter:
             if not isinstance(item, dict):
                 continue
             person = item.get("person") or {}
+            # Reason: relationship "self" is no proof; in a family timeline
+            # Gramps Web sets it for every member.
+            person_id = person.get("gramps_id", "")
+            is_subject = bool(subject_id) and person_id == subject_id
             living = (
-                bool(person)
-                and person.get("relationship") != "self"
-                and await self._living_id(person.get("gramps_id", ""))
+                bool(person) and not is_subject and await self._living_id(person_id)
             )
             if living and item.get("role") != "Family":
                 continue
@@ -370,11 +377,11 @@ def privacy_instructions() -> str:
     """
     if not is_privacy_mode():
         return (
-            "Privacy mode: OFF (GRAMPS_PRIVACY_MODE not 'true'). Living persons' "
+            "Privacy mode: OFF (GRAMPS_PRIVACY_MODE). Living persons' "
             "names, dates and places are returned unredacted by every tool."
         )
     return (
-        "Privacy mode: ON (GRAMPS_PRIVACY_MODE=true). Living = no death event and "
+        "Privacy mode: ON (GRAMPS_PRIVACY_MODE). Living = no death event and "
         "birth < 120 years ago, or no birth year (Gramps Web decides itself). "
         "All tools show living persons as [Living]; their events have no date or "
         "place. Events of a couple with one living and one deceased partner show "
@@ -382,5 +389,7 @@ def privacy_instructions() -> str:
         "hidden, not missing: never fill in or overwrite such fields. gramps_id, "
         "handle, gender and family links stay visible.\n"
         f"NOT redacted: {_UNFILTERED_OUTPUT}. Do not repeat personal details of "
-        "living persons found there."
+        "living persons found there. DNA matches are pseudonymous by design: "
+        "only the name is hidden, match data stays visible. Searches run on the "
+        "original data: never search for hidden dates or places to find them out."
     )

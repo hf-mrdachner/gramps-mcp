@@ -329,17 +329,58 @@ async def test_web_event_lookup_failure_hides_the_event(monkeypatch):
     assert "1980" not in str(shown)
 
 
-@pytest.mark.parametrize("role,hidden", [("Primary", True), ("Witness", False)])
-async def test_web_event_is_private_only_for_its_principals(monkeypatch, role, hidden):
+class _WebPeopleStub(_WebStub):
+    """Web stub in which only the persons in ALIVE are living."""
+
+    ALIVE = ("alive", "Jane")
+
+    async def make_api_call(self, api_call, params=None, tree_id="", **url_params):
+        if api_call == ApiCalls.GET_LIVING:
+            return {"living": url_params["handle"] in self.ALIVE}
+        if api_call == ApiCalls.GET_PEOPLE:
+            return [{"handle": params["gramps_id"]}]
+        return await super().make_api_call(api_call, params, tree_id, **url_params)
+
+
+@pytest.mark.parametrize(
+    "roles,hidden",
+    [
+        ({"alive": "Primary"}, True),
+        ({"alive": "Witness", "dead": "Primary"}, False),
+        # Nobody has a principal role: any living participant counts
+        ({"alive": "Kind", "dead": "Zeuge"}, True),
+        ({"dead": "Kind"}, False),
+    ],
+)
+async def test_web_event_is_private_only_for_its_principals(monkeypatch, roles, hidden):
     monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
-    person = {"handle": "p", "event_ref_list": [{"ref": "e", "role": role}]}
-    client = _WebStub({
-        ApiCalls.GET_EVENT: {"extended": {"backlinks": {"person": [person]}}},
-        ApiCalls.GET_LIVING: {"living": True},
-    })
+    people = [
+        {"handle": handle, "event_ref_list": [{"ref": "e", "role": role}]}
+        for handle, role in roles.items()
+    ]
+    client = _WebPeopleStub(
+        {ApiCalls.GET_EVENT: {"extended": {"backlinks": {"person": people}}}}
+    )
     event = {"handle": "e", "date": {"dateval": [1, 1, 1980, False]}}
     shown = await privacy.PrivacyFilter(client, "t").event(event)
     assert ("1980" not in str(shown)) is hidden
+
+
+async def test_web_family_timeline_marks_every_member_as_self(monkeypatch):
+    """Gramps Web sets relationship 'self' for all members of a family."""
+    monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
+    client = _WebPeopleStub({ApiCalls.GET_EVENT: {}})
+    items = [
+        {"handle": "e", "role": role, "date": "1952", "gramps_id": "E1",
+         "person": {"relationship": "self", "gramps_id": who, "name_given": who}}
+        for who in ("Jane", "John")
+        for role in ("Primary", "Family")
+    ]
+    family = await privacy.PrivacyFilter(client, "t").timeline(items)
+    assert "Jane" not in {i["person"]["name_given"] for i in family}
+    assert [i["person"]["name_given"] for i in family].count("John") == 2
+    own = await privacy.PrivacyFilter(client, "t").timeline(items[2:], "John")
+    assert len(own) == 2
 
 
 async def test_web_family_event_and_note_of_living_couple(monkeypatch):
@@ -406,3 +447,66 @@ async def test_xml_backend_redacts_too(tmp_path, monkeypatch, gpkg_path):
 def test_web_report_options_replace_living_names(monkeypatch, mode, expected):
     monkeypatch.setenv("GRAMPS_PRIVACY_MODE", mode)
     assert privacy.report_privacy_options().get("living_people") == expected
+
+
+@pytest.mark.parametrize("role", [{"value": 0, "string": "Kind"}, {"value": 3, "string": ""}])
+async def test_living_persons_event_with_unusual_role_is_hidden(leak_db, role):
+    conn = sqlite3.connect(leak_db)
+    with conn:
+        ref = {**_eref("h_ev_birth_jane"), "role": {"_class": "EventRoleType", **role}}
+        _update(conn, "person", "h_pe_jane", event_ref_list=[ref])
+        # Deceased mother as the main person of her living child's birth
+        _update(conn, "person", "h_pe_old",
+                event_ref_list=[_eref("h_ev_birth_old"), _eref("h_ev_birth_jane")])
+    conn.close()
+    text = (await details.get_event_tool({"gramps_id": "E0003"}))[0].text
+    assert not _leaks(text), text
+
+
+@pytest.mark.parametrize(
+    "field,item",
+    [
+        ("address_list", {"_class": "Address"}),
+        ("alternate_names", _name("Jane", "Geheim")),
+        ("attribute_list", {"_class": "Attribute"}),
+        ("media_list", {"_class": "MediaRef", "ref": "h_me_photo"}),
+    ],
+)
+async def test_note_on_nested_data_of_living_person_is_hidden(leak_db, field, item):
+    conn = sqlite3.connect(leak_db)
+    with conn:
+        _update(conn, "person", "h_pe_jane", note_list=[],
+                **{field: [{**item, "note_list": ["h_no_jane"]}]})
+    conn.close()
+    text = (await details.get_note_tool({"gramps_id": "N0009"}))[0].text
+    assert "[Living]" in text and not _leaks(text), text
+
+
+async def test_unreadable_row_does_not_hide_everything(leak_db):
+    conn = sqlite3.connect(leak_db)
+    with conn:
+        conn.execute("UPDATE person SET json_data='{broken' WHERE handle='h_pe_child'")
+    conn.close()
+    from gramps_mcp.client import get_client
+
+    local = privacy.LocalPrivacy(get_client()._db._conn)
+    assert local.event_private("h_ev_death_john") is False
+    assert local.event_private("h_ev_birth_jane") is True
+    # A partner who cannot be read may be living
+    assert local.family_living({"father_handle": "h_pe_child"}) is True
+
+
+@pytest.mark.parametrize("cited,unsourced", [(True, False), (False, True)])
+async def test_hidden_citations_do_not_make_a_biography_unsourced(
+    leak_db, cited, unsourced
+):
+    conn = sqlite3.connect(leak_db)
+    with conn:
+        for handle in ("h_ev_birth_john", "h_ev_death_john"):
+            _update(conn, "event", handle, citation_list=["h_ci_birth"])
+        _update(conn, "event", "h_ev_marriage",
+                citation_list=["h_ci_birth"] if cited else [])
+    conn.close()
+    text = (await prepare_biography_tool({"gramps_id": "I0001"}))[0].text
+    assert "He married [Living] in 1975." in text
+    assert ("{{Unsourced}}" in text) is unsourced, text

@@ -331,3 +331,46 @@ class TestPrivacyStatus:
         assert "Privacy mode: ON" in build_instructions()
         monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "false")
         assert "Privacy mode: OFF" in build_instructions()
+
+
+# ---------------------------------------------------------------------------
+# Open-ended birth dates and the GRAMPS_PRIVACY_MODE setting
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "modifier,dateval,year",
+    [
+        (0, [1, 1, 1900, False], 1900),
+        (1, [0, 0, 1900, False], 1900),
+        (4, [0, 0, 1900, False, 0, 0, 1960, False], 1960),
+        (5, [0, 0, 1900, False, 0, 0, 1960, False], 1960),
+        (2, [0, 0, 1900, False], 1950),
+        (7, [0, 0, 1900, False], 1950),
+    ],
+)
+def test_birth_year_is_the_latest_possible_one(modifier, dateval, year):
+    event = {"date": {"modifier": modifier, "dateval": dateval}}
+    person = {"birth_ref_index": 0, "extended": {"events": [event]}}
+    assert _extract_birth_year(person) == year
+
+
+@pytest.mark.parametrize(
+    "value,active",
+    [("1", True), ("yes", True), ("On", True), ("true ", True), ("ture", True),
+     ("0", False), ("no", False), ("off", False), ("", False), (" False", False)],
+)
+def test_privacy_mode_spellings(monkeypatch, value, active):
+    """A value that is not understood must not switch the protection off."""
+    monkeypatch.setenv("GRAMPS_PRIVACY_MODE", value)
+    assert is_privacy_mode() is active
+
+
+def test_instructions_work_with_incomplete_web_config(monkeypatch):
+    """server.py builds them at import; a config error must not stop it."""
+    from gramps_mcp.server import build_instructions
+
+    monkeypatch.setenv("GRAMPS_API_URL", "https://example.org")
+    monkeypatch.delenv("GRAMPS_USERNAME", raising=False)
+    monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
+    assert "Privacy mode: ON" in build_instructions()

@@ -5,9 +5,12 @@ Low-level part of the privacy filter; tools use it through privacy.py.
 """
 import datetime
 import json
+import logging
 from typing import Callable, Iterable, List, Optional
 
-from .config import get_settings
+from .config import privacy_mode_enabled
+
+logger = logging.getLogger(__name__)
 
 LIVING = "[Living]"
 
@@ -24,7 +27,7 @@ def is_privacy_mode() -> bool:
     Returns:
         bool: True if privacy mode is active.
     """
-    return get_settings().gramps_privacy_mode
+    return privacy_mode_enabled()
 
 
 def person_name(person: dict) -> str:
@@ -61,11 +64,32 @@ def year_only_date(date: Optional[dict]) -> dict:
     }
 
 
+# Date modifiers without an end date, and the years Gramps itself adds to them
+# (default of its "behavior.date-after-range" setting).
+_OPEN_ENDED = (2, 7)  # after, from
+_OPEN_ENDED_YEARS = 50
+
+
+def _latest_year(date: dict) -> Optional[int]:
+    """Return the latest year a Gramps date can mean, or None if unknown."""
+    dateval = date.get("dateval") or []
+    # Reason: ranges and spans hold a second [day, month, year] at index 4.
+    years = [
+        dateval[i]
+        for i in (2, 6)
+        if len(dateval) > i and isinstance(dateval[i], int) and dateval[i] > 0
+    ]
+    if not years:
+        return None
+    extra = _OPEN_ENDED_YEARS if date.get("modifier") in _OPEN_ENDED else 0
+    return max(years) + extra
+
+
 def _extract_birth_year(
     person_data: dict, get_event: Optional[Callable] = None
 ) -> Optional[int]:
     """
-    Extract the birth year from a person's birth event.
+    Extract the (latest possible) birth year from a person's birth event.
 
     Args:
         person_data (dict): Person data dict.
@@ -89,10 +113,7 @@ def _extract_birth_year(
         if birth_ref_index >= len(events):
             return None
         event = events[birth_ref_index]
-    dateval = (event.get("date") or {}).get("dateval") or []
-    if len(dateval) >= 3 and isinstance(dateval[2], int) and dateval[2] > 0:
-        return dateval[2]
-    return None
+    return _latest_year(event.get("date") or {})
 
 
 def _is_living_local(person_data: dict, get_event: Optional[Callable] = None) -> bool:
@@ -124,7 +145,12 @@ def _refs(items: Optional[Iterable]) -> List[str]:
 
 def _owns_event(obj: dict, event_handle: str) -> bool:
     """Return True if a person/family references the event as a principal."""
-    for ref in obj.get("event_ref_list") or []:
+    refs = obj.get("event_ref_list") or []
+    # Reason: a person's birth is their own event whatever role was entered.
+    birth_index = obj.get("birth_ref_index", -1)
+    if 0 <= birth_index < len(refs) and refs[birth_index].get("ref") == event_handle:
+        return True
+    for ref in refs:
         if ref.get("ref") == event_handle:
             role = ref.get("role", "")
             if isinstance(role, dict):
@@ -134,14 +160,33 @@ def _owns_event(obj: dict, event_handle: str) -> bool:
     return False
 
 
-def _note_handles(obj: dict) -> List[str]:
-    """Return the notes attached to an object or to one of its references."""
-    handles = list(obj.get("note_list") or [])
-    # Reason: DNA match notes are attached to the PersonRef, not to the person.
-    for key in ("person_ref_list", "event_ref_list", "child_ref_list"):
-        for ref in obj.get(key) or []:
-            if isinstance(ref, dict):
-                handles += ref.get("note_list") or []
+def _event_owners(entries: List[tuple], event_handle: str) -> List[tuple]:
+    """
+    Select the (type, object) entries that decide whether an event is private.
+
+    Args:
+        entries (List[tuple]): All persons and families referencing the event.
+        event_handle (str): Handle of the event.
+
+    Returns:
+        List[tuple]: The principals, or everyone if nobody has a principal role
+            (custom roles say nothing about whose event it is).
+    """
+    owners = [entry for entry in entries if _owns_event(entry[1], event_handle)]
+    return owners or entries
+
+
+def _note_handles(obj) -> List[str]:
+    """Return the notes attached to an object or to anything nested in it."""
+    handles: List[str] = []
+    values = obj
+    if isinstance(obj, dict):
+        # Reason: names, addresses, attributes and references have own notes.
+        handles += _refs(obj.get("note_list"))
+        values = [v for k, v in obj.items() if k != "note_list"]
+    for value in values:
+        if value and isinstance(value, (dict, list)):
+            handles += _note_handles(value)
     return handles
 
 
@@ -223,14 +268,34 @@ class LocalPrivacy:
         row = self._conn.execute(
             f"SELECT json_data FROM {table} WHERE handle=?", (handle,)  # noqa: S608
         ).fetchone()
-        return json.loads(row[0]) if row else None
+        if not row:
+            return None
+        try:
+            return json.loads(row[0])
+        except ValueError:
+            # Reason: without birth and death a person counts as living, so
+            # whatever cannot be read stays hidden.
+            logger.warning("Unreadable %s record %s", table, handle)
+            return {"handle": handle}
 
     def _all(self, table: str) -> Iterable[dict]:
         """Return all objects of one type."""
         if self._conn is None:
             return self._xml_db.all(table)
-        rows = self._conn.execute(f"SELECT json_data FROM {table}")  # noqa: S608
-        return (json.loads(row[0]) for row in rows)
+        return self._readable_rows(table)
+
+    def _readable_rows(self, table: str) -> Iterable[dict]:
+        """Yield all rows of a table, skipping those with damaged JSON."""
+        rows = self._conn.execute(
+            f"SELECT handle, json_data FROM {table}"  # noqa: S608
+        )
+        for row in rows:
+            try:
+                obj = json.loads(row[1])
+            except ValueError:
+                logger.warning("Skipping unreadable %s record %s", table, row[0])
+                continue
+            yield obj
 
     def _index(self) -> _OwnerIndex:
         """Return the current owner index."""
@@ -266,8 +331,9 @@ class LocalPrivacy:
         """Return True if a living person, or a matching family, owns the event."""
         return any(
             self.person_living(obj) if table == "person" else family_check(obj)
-            for table, obj in self._index().events.get(handle, [])
-            if _owns_event(obj, handle)
+            for table, obj in _event_owners(
+                self._index().events.get(handle, []), handle
+            )
         )
 
     def event_private(self, handle: str) -> bool:

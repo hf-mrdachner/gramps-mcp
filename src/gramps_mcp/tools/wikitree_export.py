@@ -266,7 +266,12 @@ def prepare_biography(
                 handle = ref.get("ref", "")
                 if handle in event_rows and privacy.event_private(handle):
                     # Reason: keep only type and year; citations can name the person.
-                    shown = {"type": event_rows[handle].get("type")}
+                    shown = {
+                        "type": event_rows[handle].get("type"),
+                        "sources_hidden": bool(
+                            _citations_for_event(event_rows[handle], citations, sources)
+                        ),
+                    }
                     if not privacy.event_year_private(handle):
                         date = year_only_date(event_rows[handle].get("date"))
                         # A biography leaves out an unknown date altogether.
@@ -389,6 +394,7 @@ def prepare_biography(
 
     # Generate sentences
     sentences = []
+    has_unsourced = False
     for ev_type in allowed:
         template = _EVENT_TEMPLATES_EN.get(ev_type)
         if not template:
@@ -413,6 +419,9 @@ def prepare_biography(
             name = full_name if not sentences else pronoun
             sentence = _build_sentence(template, name, date, place, spouse, ref_texts)
             sentences.append(sentence)
+            # Reason: citations hidden by privacy mode exist all the same.
+            if "<ref>" not in sentence and not ev.get("sources_hidden"):
+                has_unsourced = True
 
     if not sentences:
         bio_body = f"{full_name}'s biography is empty. What can you add?\n"
@@ -420,7 +429,6 @@ def prepare_biography(
     else:
         bio_body = "\n\n".join(sentences) + "\n"
         # Mark unsourced if any sentence has no refs
-        has_unsourced = any("<ref>" not in s for s in sentences if s.strip())
         unsourced = "{{Unsourced}}\n" if has_unsourced else ""
 
     biography = (

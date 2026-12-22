@@ -47,7 +47,9 @@ async def format_person_detail(client, tree_id: str, handle: str) -> str:
             handle=handle,
             params={"ratings": True},  # Include citation confidence
         )
-        timeline_data = await PrivacyFilter(client, tree_id).timeline(timeline_data)
+        timeline_data = await PrivacyFilter(client, tree_id).timeline(
+            timeline_data, person_data.get("gramps_id", "")
+        )
 
     result = "=== PERSON DETAILS ===\n"
 

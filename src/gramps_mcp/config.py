@@ -26,6 +26,7 @@ Exactly one backend must be configured.
 
 import logging
 import os
+from functools import lru_cache
 from typing import Optional
 
 from dotenv import load_dotenv
@@ -108,6 +109,36 @@ class Settings(BaseModel):
         return bool(self.gramps_db_path)  # False for None and ""
 
 
+@lru_cache(maxsize=None)
+def _parse_privacy_mode(value: str) -> bool:
+    """
+    Interpret the text of GRAMPS_PRIVACY_MODE (cached, so it warns only once).
+
+    Args:
+        value (str): Raw environment value.
+
+    Returns:
+        bool: False for an empty or "off" value, otherwise True.
+    """
+    text = value.strip().lower()
+    if text in ("", "0", "false", "no", "off"):
+        return False
+    if text not in ("1", "true", "yes", "on"):
+        # Reason: a typo must not silently send living persons' data out.
+        logger.warning("Unknown GRAMPS_PRIVACY_MODE value, privacy mode is ON.")
+    return True
+
+
+def privacy_mode_enabled() -> bool:
+    """
+    Return the privacy setting without validating the backend settings.
+
+    Returns:
+        bool: True if privacy mode is switched on.
+    """
+    return _parse_privacy_mode(os.environ.get("GRAMPS_PRIVACY_MODE", ""))
+
+
 def get_settings() -> Settings:
     """
     Get settings from environment variables.
@@ -127,7 +158,7 @@ def get_settings() -> Settings:
             gramps_password=os.environ.get("GRAMPS_PASSWORD"),
             gramps_tree_id=os.environ.get("GRAMPS_TREE_ID", "default"),
             gramps_db_path=os.environ.get("GRAMPS_DB_PATH"),
-            gramps_privacy_mode=os.environ.get("GRAMPS_PRIVACY_MODE", "false").lower() == "true",
+            gramps_privacy_mode=privacy_mode_enabled(),
         )
     except KeyError as e:
         raise ValueError(f"Missing required environment variable: {e}")

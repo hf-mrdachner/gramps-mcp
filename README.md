@@ -139,15 +139,26 @@ The HTTP server will be available at `http://localhost:8000/mcp`, while stdio ru
 Set `GRAMPS_PRIVACY_MODE=true` to keep data of living persons away from the AI
 provider. A person counts as living when there is no death event and the birth
 was less than 120 years ago or has no known year (Gramps Web uses its own
-estimate). All tools then show `[Living]` instead of the name, and hide dates
-and places of that person's events. Family events such as a marriage show only
+estimate). For birth ranges the latest year counts, and "after" dates count as up
+to 50 years later, as in Gramps.
+
+All tools then show `[Living]` instead of the name, and hide dates and places of
+that person's events. Family events such as a marriage show only
 the year if one partner is living and the other deceased, and nothing if no
 partner is deceased. Gramps IDs, handles, gender and family links stay visible.
 
 Notes attached only to living persons are hidden as well. Other free text (media
 titles, citation pages, source titles, notes shared with deceased persons) is
-**not** filtered. The status is shown by `open_database` and in the server
-instructions.
+**not** filtered. Searches also run on the original data, so searching for a
+hidden date or place can still find the matching record.
+
+DNA matches are pseudonymous on purpose: only the name of a living match is
+replaced, while Gramps ID, shared cM, relationship and segments stay visible,
+because cluster analysis needs them.
+
+Accepted values are `true`, `1`, `yes` and `on` (off: `false`, `0`, `no`, `off` or
+empty). Any other value switches privacy mode on. The status is shown by
+`open_database` and in the server instructions.
 
 ### Environment Configuration
 
