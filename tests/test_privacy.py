@@ -311,20 +311,19 @@ class TestPrivacyStatus:
         monkeypatch.delenv("GRAMPS_PRIVACY_MODE", raising=False)
         assert privacy_status_line().startswith("Privacy mode: OFF")
 
-    def test_status_line_on_marks_partial(self, monkeypatch):
+    def test_status_line_on_names_the_exception(self, monkeypatch):
         from gramps_mcp.privacy import privacy_status_line
         monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
         line = privacy_status_line()
         assert line.startswith("Privacy mode: ON")
-        assert "partial" in line
+        assert "free text" in line
 
-    def test_instructions_on_list_unfiltered_output(self, monkeypatch):
+    def test_instructions_on_explain_marker_and_gaps(self, monkeypatch):
         from gramps_mcp.privacy import privacy_instructions
         monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
         text = privacy_instructions()
-        assert "PARTIAL" in text
-        assert "TIMELINE" in text
-        assert "get_dna_matches" in text
+        assert "[Living]" in text
+        assert "NOT redacted: free text" in text
 
     def test_server_instructions_include_privacy(self, monkeypatch):
         from gramps_mcp.server import build_instructions

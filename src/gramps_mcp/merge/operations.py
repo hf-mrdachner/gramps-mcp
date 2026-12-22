@@ -31,6 +31,8 @@ import time
 from copy import deepcopy
 from typing import Dict, List, Optional, Set, Tuple
 
+from ..privacy import LocalPrivacy
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -524,7 +526,7 @@ def _restore_person(conn: sqlite3.Connection, backup: dict) -> Tuple[bool, str]:
         (loser_handle, loser_id, given, surname,
          lp.get("gender", 2), json.dumps(lp, ensure_ascii=False)),
     )
-    return True, f"Restored: {loser_id} ({given} {surname})"
+    return True, f"Restored: {loser_id} ({LocalPrivacy(conn).name(lp)})"
 
 
 def split_person(

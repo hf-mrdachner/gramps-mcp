@@ -22,6 +22,8 @@ Provides clean, direct formatting of note data from handles.
 
 import logging
 
+from ..privacy import LIVING, PrivacyFilter
+
 logger = logging.getLogger(__name__)
 
 # Constants
@@ -58,6 +60,9 @@ async def format_note(client, tree_id: str, handle: str) -> str:
 
         if not text:
             return ""
+
+        if await PrivacyFilter(client, tree_id).note_hidden(handle):
+            text = f"{LIVING} (text hidden: attached to living persons only)"
 
         # Clean up text - remove excessive whitespace but preserve paragraph breaks
         text = text.strip()

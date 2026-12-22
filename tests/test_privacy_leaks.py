@@ -1,0 +1,408 @@
+"""
+End-to-end leak tests for privacy mode (issue #70).
+
+Every tool runs against a real SQLite file in which Jane (I0002) and James
+(I0003) are living and John (I0001) is deceased. With privacy mode on, no
+output may contain any of SECRETS; with it off, each tool must show at least
+one of them, which proves that the check is able to detect a leak.
+"""
+
+import json
+import re
+import sqlite3
+
+import pytest
+
+from gramps_mcp import privacy
+from gramps_mcp.models.api_calls import ApiCalls
+from gramps_mcp.tools import analysis, dna, link_edit, merge_persons
+from gramps_mcp.tools import search_basic as basic
+from gramps_mcp.tools import search_details as details
+from gramps_mcp.tools.delete import delete_object_tool
+from gramps_mcp.tools.wikitree_export import prepare_biography_tool
+
+from .conftest import _reset_client_singletons
+from .conftest_sqlite import _eref, _name, write_fixture_db
+
+SECRETS = [
+    "Jane", "Doe", "James", "Geheim", "1952", "1975", "Apr", "April",
+    "Secretville", "hush",
+]
+
+# John is deceased and Jane living: of their marriage (20 April 1975) these
+# cases may show the year, and nothing else.
+YEAR_SHOWN = {
+    "get_person_deceased", "get_family", "get_event_family", "find_family",
+    "find_event_family", "biography_spouse",
+}
+
+
+def _update(conn, table, handle, **changes):
+    """Merge changes into the JSON of one object."""
+    row = conn.execute(
+        f"SELECT json_data FROM {table} WHERE handle=?", (handle,)
+    ).fetchone()
+    data = {**json.loads(row[0]), **changes}
+    conn.execute(
+        f"UPDATE {table} SET json_data=? WHERE handle=?", (json.dumps(data), handle)
+    )
+
+
+def _clone(conn, table, source, handle, gramps_id, **changes):
+    """Insert a copy of an object under a new handle and Gramps ID."""
+    cur = conn.execute(f"SELECT * FROM {table} WHERE handle=?", (source,))
+    row = dict(zip([c[0] for c in cur.description], cur.fetchone()))
+    data = {
+        **json.loads(row["json_data"]),
+        "handle": handle,
+        "gramps_id": gramps_id,
+        **changes,
+    }
+    row.update(handle=handle, gramps_id=gramps_id, json_data=json.dumps(data))
+    if table == "person":
+        row["given_name"] = data["primary_name"]["first_name"]
+        row["surname"] = data["primary_name"]["surname_list"][0]["surname"]
+    conn.execute(
+        f"INSERT INTO {table} ({','.join(row)}) VALUES ({','.join('?' * len(row))})",
+        list(row.values()),
+    )
+
+
+@pytest.fixture
+def leak_db(tmp_path, monkeypatch):
+    """Real SQLite file whose living persons carry data in every leaky field."""
+    path = tmp_path / "sqlite.db"
+    write_fixture_db(path)
+    conn = sqlite3.connect(path)
+    with conn:
+        _clone(conn, "place", "h_pl_berlin", "h_pl_secret", "P0009",
+               title="Secretville", urls=[],
+               name={"_class": "PlaceName", "value": "Secretville", "lang": ""})
+        _update(conn, "event", "h_ev_birth_jane",
+                place="h_pl_secret", citation_list=["h_ci_birth"])
+        _clone(conn, "event", "h_ev_birth_jane", "h_ev_birth_jane2", "E0013")
+        _clone(conn, "note", "h_no_john", "h_no_jane", "N0009",
+               text={"_class": "StyledText", "string": "hush hush", "tags": []})
+        _update(conn, "person", "h_pe_jane",
+                alternate_names=[_name("Jane", "Geheim")],
+                note_list=["h_no_jane"], citation_list=["h_ci_birth"],
+                event_ref_list=[_eref("h_ev_birth_jane"), _eref("h_ev_birth_jane2")],
+                urls=[{"_class": "Url", "path": "https://x.test/Jane",
+                       "description": "", "type": {"value": 0, "string": ""}}])
+        # Free text is outside the filter's scope and must not trip the check
+        _update(conn, "media", "h_me_photo", desc="Portrait")
+        # Duplicate of Jane, for find_duplicate_persons
+        _clone(conn, "person", "h_pe_jane", "h_pe_jane2", "I0012",
+               event_ref_list=[], birth_ref_index=-1, family_list=[],
+               note_list=[], citation_list=[], urls=[])
+        _update(conn, "person", "h_pe_john", person_ref_list=[
+            {"_class": "PersonRef", "ref": "h_pe_jane", "rel": "DNA",
+             "note_list": [], "citation_list": [], "private": False}])
+        _clone(conn, "citation", "h_ci_birth", "h_ci_two", "C0002")
+        _clone(conn, "family", "h_fa_smith", "h_fa_two", "F0002")
+        # Born 1800 without a death event: not living, must stay readable
+        _clone(conn, "event", "h_ev_birth_john", "h_ev_birth_old", "E0020",
+               date={"_class": "Date", "modifier": 0, "quality": 0, "text": "",
+                     "dateval": [1, 1, 1800, False]})
+        _clone(conn, "person", "h_pe_john", "h_pe_old", "I0020",
+               primary_name=_name("Opa", "Uralt"), death_ref_index=-1,
+               event_ref_list=[_eref("h_ev_birth_old")], person_ref_list=[],
+               family_list=["h_fa_old"], note_list=[], citation_list=[])
+        _clone(conn, "family", "h_fa_smith", "h_fa_old", "F0020",
+               father_handle="h_pe_old", mother_handle=None, event_ref_list=[],
+               note_list=[], child_ref_list=[])
+    conn.close()
+    _reset_client_singletons()
+    monkeypatch.setenv("GRAMPS_DB_PATH", str(path))
+    monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
+    yield str(path)
+    _reset_client_singletons()
+
+
+async def _remove_alternate_name(args):
+    from gramps_mcp.client import get_client
+
+    get_client()
+    return await link_edit.remove_alternate_name_from_person_tool(**args)
+
+
+CASES = {
+    "get_person_living": (details.get_person_tool, {"gramps_id": "I0002"}),
+    "get_person_deceased": (details.get_person_tool, {"gramps_id": "I0001"}),
+    "get_family": (details.get_family_tool, {"gramps_id": "F0001"}),
+    "get_event": (details.get_event_tool, {"gramps_id": "E0003"}),
+    "get_event_family": (details.get_event_tool, {"gramps_id": "E0004"}),
+    "get_place": (details.get_place_tool, {"gramps_id": "P0001"}),
+    "get_note": (details.get_note_tool, {"gramps_id": "N0009"}),
+    "get_citation": (details.get_citation_tool, {"gramps_id": "C0001"}),
+    "find_person": (basic.find_type_tool, {"type": "person", "gql": 'gramps_id="I0002"'}),
+    "find_family": (basic.find_type_tool, {"type": "family", "gql": 'gramps_id="F0001"'}),
+    "find_event": (basic.find_type_tool, {"type": "event", "gql": 'gramps_id="E0003"'}),
+    "find_event_family": (basic.find_type_tool, {"type": "event", "gql": 'gramps_id="E0004"'}),
+    "find_note": (basic.find_type_tool, {"type": "note", "gql": 'gramps_id="N0009"'}),
+    "ancestors": (analysis.get_ancestors_tool, {"gramps_id": "I0003"}),
+    "descendants": (analysis.get_descendants_tool, {"gramps_id": "I0001"}),
+    "dna": (dna.get_dna_matches_tool, {"person_id": "I0001"}),
+    "biography_living": (prepare_biography_tool, {"gramps_id": "I0002"}),
+    "biography_spouse": (prepare_biography_tool, {"gramps_id": "I0001"}),
+    "delete_person": (delete_object_tool, {"obj_type": "person", "gramps_id": "I0002"}),
+    "delete_family": (delete_object_tool, {"obj_type": "family", "gramps_id": "F0001"}),
+    "merge_places": (details.merge_places_tool, {"winner_id": "P0002", "loser_id": "P0001"}),
+    "merge_events": (details.merge_events_tool, {"winner_id": "E0003", "loser_id": "E0013"}),
+    "merge_citations": (details.merge_citations_tool, {"winner_id": "C0002", "loser_id": "C0001"}),
+    "merge_families": (details.merge_families_tool, {"winner_id": "F0002", "loser_id": "F0001"}),
+    "duplicate_events": (details.find_duplicate_events_tool, {}),
+    "duplicate_persons": (merge_persons.find_duplicate_persons_tool, {"min_score": 1}),
+    "remove_alternate_name": (_remove_alternate_name, {"person_gramps_id": "I0002", "index": 0}),
+}
+
+
+def _leaks(text):
+    # Reason: the synthetic handles contain names; real handles are opaque IDs.
+    text = re.sub(r"h_[a-z]{2}_\w+", "", text)
+    return [s for s in SECRETS if re.search(rf"\b{s}\b", text, re.IGNORECASE)]
+
+
+@pytest.mark.parametrize("case", CASES)
+async def test_no_living_data_with_privacy_on(leak_db, case):
+    tool, args = CASES[case]
+    text = (await tool(dict(args)))[0].text
+    assert not text.startswith(("Error", "Unexpected")), text
+    allowed = ["1975"] if case in YEAR_SHOWN else []
+    assert _leaks(text) == allowed, text
+
+
+@pytest.mark.parametrize("case", CASES)
+async def test_privacy_off_shows_the_data(leak_db, monkeypatch, case):
+    """Control: proves the case would notice a leak."""
+    monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "false")
+    tool, args = CASES[case]
+    text = (await tool(dict(args)))[0].text
+    assert _leaks(text), text
+
+
+@pytest.mark.parametrize(
+    "case,expected",
+    [
+        ("get_person_deceased", ["John Robert", "15 June 1950", "01 March 2020"]),
+        ("get_family", ["John Robert", "15 June 1950"]),
+        ("get_place", ["John Robert", "15 June 1950"]),
+        ("descendants", ["John Robert"]),
+        ("biography_spouse", ["John Robert", "1950"]),
+        ("dna", ["I0002"]),
+        ("duplicate_persons", ["I0002", "I0012"]),
+    ],
+)
+async def test_deceased_data_and_ids_stay_visible(leak_db, case, expected):
+    tool, args = CASES[case]
+    text = (await tool(dict(args)))[0].text
+    for value in expected:
+        assert value in text, text
+
+
+async def test_shared_event_hides_the_place(leak_db):
+    """Only the year is shown, on the event as well as on its place."""
+    event = await details.get_event_tool({"gramps_id": "E0004"})
+    assert "* Datum: 1975\n" in event[0].text
+    assert "Berlin" not in event[0].text
+    place = await details.get_place_tool({"gramps_id": "P0001"})
+    assert "E0004" not in place[0].text
+    assert "[Living]" in place[0].text
+    # The birthplace of a living person must not be recognisable either
+    secret = await details.get_place_tool({"gramps_id": "P0009"})
+    assert "E0003" not in secret[0].text and "I0002" not in secret[0].text
+    merge = CASES["merge_places"]
+    assert "E0004" not in (await merge[0](dict(merge[1])))[0].text
+
+
+async def test_couple_without_deceased_partner_shows_no_year(leak_db):
+    conn = sqlite3.connect(leak_db)
+    with conn:
+        _update(conn, "family", "h_fa_smith", father_handle="h_pe_child")
+        _update(conn, "family", "h_fa_two", father_handle=None)
+    conn.close()
+    for case in ("get_family", "get_event_family", "find_family"):
+        tool, args = CASES[case]
+        text = (await tool(dict(args)))[0].text
+        assert not _leaks(text), text
+
+
+@pytest.mark.parametrize(
+    "date,shown",
+    [
+        ({"dateval": [20, 4, 1975, False], "modifier": 3}, "about 1975"),
+        ({"dateval": [1, 4, 1975, False, 2, 5, 1976, False], "modifier": 4},
+         "between 1975 and 1976"),
+        ({"dateval": [20, 4, 1975, False], "text": "20 April 1975"}, "1975"),
+        ({"dateval": [0, 0, 0, False], "text": "Ostern in Kassel"}, "[Living]"),
+        ({"dateval": [20, 4, 0, False]}, "[Living]"),
+        ({}, "[Living]"),
+    ],
+)
+def test_year_only_date(date, shown):
+    from gramps_mcp.handlers.date_handler import format_date
+
+    assert format_date(privacy.year_only_date(date)) == shown
+
+
+async def test_old_person_without_death_event_is_not_redacted(leak_db):
+    """The birth year must be found even when the person arrives unextended."""
+    family = await details.get_family_tool({"gramps_id": "F0020"})
+    assert "Opa Uralt" in family[0].text
+    listed = await basic.find_type_tool({"type": "family", "gql": 'gramps_id="F0020"'})
+    assert "Opa Uralt" in listed[0].text
+
+
+async def test_split_person_does_not_print_restored_name(leak_db):
+    ids = {"winner_id": "I0012", "loser_id": "I0003"}
+    merged = await merge_persons.merge_persons_tool({**ids, "dry_run": False})
+    assert not _leaks(merged[0].text), merged[0].text
+    text = (await merge_persons.split_person_tool({"gramps_id": "I0012"}))[0].text
+    assert "Restored: I0003" in text
+    assert not _leaks(text), text
+
+
+async def test_merge_events_keeps_stored_data_intact(leak_db):
+    """Redaction is display-only: writes must never store redacted values."""
+    args = {"winner_id": "E0003", "loser_id": "E0013", "dry_run": False}
+    await details.merge_events_tool(args)
+    conn = sqlite3.connect(leak_db)
+    event = conn.execute(
+        "SELECT json_data FROM event WHERE handle='h_ev_birth_jane'"
+    ).fetchone()[0]
+    person = conn.execute(
+        "SELECT json_data FROM person WHERE handle='h_pe_jane'"
+    ).fetchone()[0]
+    conn.close()
+    assert json.loads(event)["date"]["dateval"][2] == 1952
+    assert json.loads(person)["primary_name"]["first_name"] == "Jane"
+
+
+async def test_owner_index_follows_database_writes(leak_db):
+    """The cached index must notice own writes and those of other processes."""
+    from gramps_mcp.client import get_client
+
+    local = privacy.LocalPrivacy(get_client()._db._conn)
+    assert local.event_private("h_ev_birth_jane") is True
+    assert local.event_private("h_ev_death_john") is False
+    other = sqlite3.connect(leak_db)
+    with other:
+        _update(other, "person", "h_pe_child",
+                event_ref_list=[_eref("h_ev_death_john")], birth_ref_index=-1)
+    other.close()
+    assert local.event_private("h_ev_death_john") is True
+    with local._conn:
+        _update(local._conn, "person", "h_pe_child", event_ref_list=[])
+    assert local.event_private("h_ev_death_john") is False
+
+
+class _WebStub:
+    """Answers like Gramps Web: records requests and returns canned responses."""
+
+    def __init__(self, responses):
+        self.responses = responses
+        self.calls = []
+
+    async def make_api_call(self, api_call, params=None, tree_id="", **url_params):
+        self.calls.append((api_call, params))
+        result = self.responses[api_call]
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    async def close(self):
+        """Nothing to release."""
+
+
+@pytest.mark.parametrize("living", [True, False])
+async def test_web_living_endpoint_response_is_understood(living):
+    """Gramps Web answers {"living": bool} on /api/living/<handle>."""
+    client = _WebStub({ApiCalls.GET_LIVING: {"living": living}})
+    assert await privacy.is_living({"handle": "x"}, client, "t") is living
+
+
+async def test_web_event_lookup_failure_hides_the_event(monkeypatch):
+    monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
+    client = _WebStub({ApiCalls.GET_EVENT: RuntimeError("offline")})
+    event = {"handle": "e", "date": {"dateval": [1, 1, 1980, False]}}
+    shown = await privacy.PrivacyFilter(client, "t").event(event)
+    assert "1980" not in str(shown)
+
+
+@pytest.mark.parametrize("role,hidden", [("Primary", True), ("Witness", False)])
+async def test_web_event_is_private_only_for_its_principals(monkeypatch, role, hidden):
+    monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
+    person = {"handle": "p", "event_ref_list": [{"ref": "e", "role": role}]}
+    client = _WebStub({
+        ApiCalls.GET_EVENT: {"extended": {"backlinks": {"person": [person]}}},
+        ApiCalls.GET_LIVING: {"living": True},
+    })
+    event = {"handle": "e", "date": {"dateval": [1, 1, 1980, False]}}
+    shown = await privacy.PrivacyFilter(client, "t").event(event)
+    assert ("1980" not in str(shown)) is hidden
+
+
+async def test_web_family_event_and_note_of_living_couple(monkeypatch):
+    monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
+    family = {"father_handle": "f", "event_ref_list": [{"ref": "e", "role": "Family"}]}
+    backlinks = {"extended": {"backlinks": {"family": [family]}}}
+    client = _WebStub({
+        ApiCalls.GET_EVENT: backlinks,
+        ApiCalls.GET_NOTE: backlinks,
+        ApiCalls.GET_LIVING: {"living": True},
+    })
+    shown = privacy.PrivacyFilter(client, "t")
+    assert (await shown.event({"handle": "e", "place": "x"}))["place"] == ""
+    assert await shown.note_hidden("n") is True
+
+
+async def test_web_shared_event_shows_only_the_year(monkeypatch):
+    monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
+    family = {
+        "father_handle": "dead", "mother_handle": "alive",
+        "event_ref_list": [{"ref": "e", "role": "Family"}],
+    }
+    event = {
+        "handle": "e", "place": "x",
+        "date": {"dateval": [20, 4, 1975, False], "sortval": 2442523},
+        "extended": {"backlinks": {"family": [family]}},
+    }
+
+    class _Couple(_WebStub):
+        async def make_api_call(self, api_call, params=None, tree_id="", **url):
+            if api_call == ApiCalls.GET_LIVING:
+                return {"living": url["handle"] == "alive"}
+            return await super().make_api_call(api_call, params, tree_id, **url)
+
+    shown = privacy.PrivacyFilter(_Couple({ApiCalls.GET_EVENT: event}), "t")
+    result = await shown.event(event)
+    assert result["date"]["dateval"] == [0, 0, 1975, False]
+    assert "sortval" not in result["date"]
+    assert result["place"] == ""
+    item = {"handle": "e", "role": "Family", "date": "1975-04-20", "place": {"a": 1}}
+    timeline = await shown.timeline([item])
+    assert (timeline[0]["date"], timeline[0]["place"]) == ("1975", {})
+
+
+async def test_xml_backend_redacts_too(tmp_path, monkeypatch, gpkg_path):
+    """The read-only XML backend takes a separate lookup path."""
+    from gramps_mcp.direct_client import GrampsDirectClient
+
+    monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
+    client = GrampsDirectClient(gpkg_path)
+    shown = privacy.PrivacyFilter(client, "t")
+    checked = 0
+    for person in client._db.all("person"):
+        if not await shown.living(person):
+            continue
+        for ref in person["event_ref_list"]:
+            event = client._db.get("event", ref["ref"])
+            assert (await shown.event(event))["date"] == {"text": privacy.LIVING}
+            checked += 1
+    assert checked
+
+
+@pytest.mark.parametrize("mode,expected", [("true", "3"), ("false", None)])
+def test_web_report_options_replace_living_names(monkeypatch, mode, expected):
+    monkeypatch.setenv("GRAMPS_PRIVACY_MODE", mode)
+    assert privacy.report_privacy_options().get("living_people") == expected

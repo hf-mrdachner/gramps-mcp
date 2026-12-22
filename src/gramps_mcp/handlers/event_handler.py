@@ -23,6 +23,7 @@ Provides clean, direct formatting of event data from handles.
 import logging
 
 from ..models.api_calls import ApiCalls
+from ..privacy import PrivacyFilter
 from .date_handler import format_date
 from .place_handler import format_place
 
@@ -62,6 +63,9 @@ async def format_event(
                 return None  # For inline use
             return f"• **Event {handle}**\n  Event not found\n\n"
 
+        privacy = PrivacyFilter(client, tree_id)
+        event_data = await privacy.event(event_data)
+
         # Format date using date handler
         event_date = format_date(event_data.get("date", {}))
 
@@ -92,11 +96,7 @@ async def format_event(
             people = backlinks["person"]
             for person in people:
                 person_gramps_id = person.get("gramps_id", "")
-                person_name = person.get("primary_name", {})
-                first_name = person_name.get("first_name", "")
-                surname_list = person_name.get("surname_list", [])
-                surname = surname_list[0].get("surname", "") if surname_list else ""
-                full_name = f"{first_name} {surname}".strip()
+                full_name = await privacy.name(person)
 
                 # Find the role for this specific event
                 event_ref_list = person.get("event_ref_list", [])
@@ -135,15 +135,7 @@ async def format_event(
                         )
                         if father_data:
                             father_gramps_id = father_data.get("gramps_id", "")
-                            father_name = father_data.get("primary_name", {})
-                            first_name = father_name.get("first_name", "")
-                            surname_list = father_name.get("surname_list", [])
-                            surname = (
-                                surname_list[0].get("surname", "")
-                                if surname_list
-                                else ""
-                            )
-                            full_name = f"{first_name} {surname}".strip()
+                            full_name = await privacy.name(father_data)
 
                             family_participants.append(full_name)
                             participants.append(f"Husband ({father_gramps_id})")
@@ -160,15 +152,7 @@ async def format_event(
                         )
                         if mother_data:
                             mother_gramps_id = mother_data.get("gramps_id", "")
-                            mother_name = mother_data.get("primary_name", {})
-                            first_name = mother_name.get("first_name", "")
-                            surname_list = mother_name.get("surname_list", [])
-                            surname = (
-                                surname_list[0].get("surname", "")
-                                if surname_list
-                                else ""
-                            )
-                            full_name = f"{first_name} {surname}".strip()
+                            full_name = await privacy.name(mother_data)
 
                             family_participants.append(full_name)
                             participants.append(f"Wife ({mother_gramps_id})")

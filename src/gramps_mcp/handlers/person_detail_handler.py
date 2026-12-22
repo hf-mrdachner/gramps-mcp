@@ -19,7 +19,12 @@ Person detail handler for Gramps MCP operations.
 """
 
 from ..models.api_calls import ApiCalls
-from ..privacy import redact_if_living
+from ..privacy import (
+    LIVING,
+    PrivacyFilter,
+    is_privacy_mode,
+    redact_if_living,
+)
 from .date_handler import format_date
 from .place_handler import format_place
 
@@ -33,12 +38,16 @@ async def format_person_detail(client, tree_id: str, handle: str) -> str:
     person_data = await redact_if_living(person_data, client, tree_id)
 
     # Get person timeline
-    timeline_data = await client.make_api_call(
-        ApiCalls.GET_PERSON_TIMELINE,
-        tree_id=tree_id,
-        handle=handle,
-        params={"ratings": True},  # Include citation confidence
-    )
+    is_redacted = is_privacy_mode() and person_data.get("living") is True
+    timeline_data = []
+    if not is_redacted:
+        timeline_data = await client.make_api_call(
+            ApiCalls.GET_PERSON_TIMELINE,
+            tree_id=tree_id,
+            handle=handle,
+            params={"ratings": True},  # Include citation confidence
+        )
+        timeline_data = await PrivacyFilter(client, tree_id).timeline(timeline_data)
 
     result = "=== PERSON DETAILS ===\n"
 
@@ -204,6 +213,8 @@ async def format_person_detail(client, tree_id: str, handle: str) -> str:
 
     # Timeline section
     result += "\nTIMELINE:\n"
+    if is_redacted:
+        result += f"{LIVING} (events hidden)\n"
     if timeline_data:
         for timeline_event in timeline_data:
             if not isinstance(timeline_event, dict):
@@ -227,6 +238,8 @@ async def format_person_detail(client, tree_id: str, handle: str) -> str:
                 except Exception:
                     # Fallback to timeline date if event fetch fails
                     event_date = timeline_event.get("date", "date unknown")
+            if timeline_event.get("living"):
+                event_date = timeline_event["date"]
 
             # Place - use display_name directly from timeline data
             place_data = timeline_event.get("place", {})
@@ -365,6 +378,7 @@ async def _get_birth_death_dates(client, tree_id: str, person_data: dict) -> tup
             handle=person_handle,
             params={"extend": "all"},
         )
+        full_person_data = await redact_if_living(full_person_data, client, tree_id)
 
         extended = full_person_data.get("extended", {})
         events = extended.get("events", [])

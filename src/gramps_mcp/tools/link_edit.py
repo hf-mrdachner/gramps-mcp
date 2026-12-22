@@ -13,6 +13,7 @@ from typing import Any, List, Optional
 from mcp.types import TextContent
 
 from gramps_mcp.client import GrampsAPIError
+from gramps_mcp.privacy import LIVING, LocalPrivacy, is_privacy_mode
 from gramps_mcp.tools._sqlite_helpers import (
     _make_child_ref,
     _make_event_ref,
@@ -758,6 +759,13 @@ async def remove_alternate_name_from_person_tool(
         remove_at = matches[0]
 
     removed = alternate_names[remove_at]
+    if is_privacy_mode() and LocalPrivacy(conn).person_living(person_data):
+        shown = {"first_name": LIVING, "surname_list": []}
+    else:
+        shown = {
+            "first_name": removed.get("first_name", ""),
+            "surname_list": removed.get("surname_list", []),
+        }
     new_names = alternate_names[:remove_at] + alternate_names[remove_at + 1 :]
     person_data["alternate_names"] = new_names
 
@@ -768,10 +776,7 @@ async def remove_alternate_name_from_person_tool(
         {
             "result": "ok",
             "person_handle": person_handle,
-            "removed": {
-                "first_name": removed.get("first_name", ""),
-                "surname_list": removed.get("surname_list", []),
-            },
+            "removed": shown,
             "alternate_name_count": len(new_names),
         },
         ensure_ascii=False,

@@ -134,6 +134,21 @@ uv run python -m src.gramps_mcp.server stdio
 
 The HTTP server will be available at `http://localhost:8000/mcp`, while stdio runs directly in the terminal.
 
+### Privacy Mode (living persons)
+
+Set `GRAMPS_PRIVACY_MODE=true` to keep data of living persons away from the AI
+provider. A person counts as living when there is no death event and the birth
+was less than 120 years ago or has no known year (Gramps Web uses its own
+estimate). All tools then show `[Living]` instead of the name, and hide dates
+and places of that person's events. Family events such as a marriage show only
+the year if one partner is living and the other deceased, and nothing if no
+partner is deceased. Gramps IDs, handles, gender and family links stay visible.
+
+Notes attached only to living persons are hidden as well. Other free text (media
+titles, citation pages, source titles, notes shared with deceased persons) is
+**not** filtered. The status is shown by `open_database` and in the server
+instructions.
+
 ### Environment Configuration
 
 Create a `.env` file and choose **one** of the two backends:

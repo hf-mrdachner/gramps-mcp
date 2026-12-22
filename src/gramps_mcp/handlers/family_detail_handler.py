@@ -19,7 +19,7 @@ Family detail handler for Gramps MCP operations.
 """
 
 from ..models.api_calls import ApiCalls
-from ..privacy import redact_if_living
+from ..privacy import PrivacyFilter, redact_if_living
 from .date_handler import format_date
 from .place_handler import format_place
 
@@ -38,6 +38,8 @@ async def format_family_detail(client, tree_id: str, handle: str) -> str:
         handle=handle,
         # No params needed for family timeline
     )
+    privacy = PrivacyFilter(client, tree_id)
+    timeline_data = await privacy.timeline(timeline_data)
 
     result = "=== FAMILY DETAILS ===\n"
 
@@ -124,6 +126,7 @@ async def format_family_detail(client, tree_id: str, handle: str) -> str:
                 event_data = await client.make_api_call(
                     ApiCalls.GET_EVENT, tree_id=tree_id, handle=event_handle
                 )
+                event_data = await privacy.event(event_data)
                 event_type = event_data.get("type", "")
                 if event_type.lower() in ["marriage", "married"]:
                     event_date = format_date(event_data.get("date", {}))
@@ -160,6 +163,8 @@ async def format_family_detail(client, tree_id: str, handle: str) -> str:
                 except Exception:
                     # Fallback to timeline date if event fetch fails
                     event_date = timeline_event.get("date", "date unknown")
+            if timeline_event.get("living"):
+                event_date = timeline_event["date"]
 
             # Place - use display_name directly from timeline data
             place_data = timeline_event.get("place", {})

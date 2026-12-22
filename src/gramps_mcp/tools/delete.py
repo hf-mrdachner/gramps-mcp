@@ -15,6 +15,7 @@ from mcp.types import TextContent
 
 from gramps_mcp._gramps_sqlite import _TABLE, _TYPE_MAPS
 from gramps_mcp.client import GrampsAPIError
+from gramps_mcp.privacy import LIVING, LocalPrivacy, is_privacy_mode
 from .search_basic import with_client
 
 # ---------------------------------------------------------------------------
@@ -107,7 +108,10 @@ def _label(conn: Any, obj_type: str, handle: str) -> str:
         return handle
     gid = data.get("gramps_id") or (row[1] if row[1] else handle)
 
+    privacy = LocalPrivacy(conn)
     if obj_type == "person":
+        if is_privacy_mode() and privacy.person_living(data):
+            return f"{LIVING} ({gid})"
         name = data.get("primary_name") or {}
         first = name.get("first_name", "")
         surnames = [
@@ -129,6 +133,8 @@ def _label(conn: Any, obj_type: str, handle: str) -> str:
             type_str = _EVENT_TYPE_STR.get(val, raw_type.get("string", "Event"))
         else:
             type_str = str(raw_type)
+        if is_privacy_mode() and privacy.event_private(handle):
+            return f"{type_str} {LIVING}"
         date = data.get("date") or {}
         dateval = date.get("dateval", []) if isinstance(date, dict) else []
         year = str(dateval[2]) if len(dateval) >= 3 and dateval[2] else ""

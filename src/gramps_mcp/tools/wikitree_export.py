@@ -29,6 +29,7 @@ from mcp.types import TextContent
 
 from ..client import GrampsAPIError, get_client
 from .._gramps_sqlite import EVENT_TYPE as _EVENT_TYPE
+from ..privacy import LIVING, LocalPrivacy, is_privacy_mode, person_name, year_only_date
 
 logger = logging.getLogger(__name__)
 
@@ -244,19 +245,33 @@ def prepare_biography(
     if not row:
         raise GrampsAPIError(f"Person not found: {gramps_id}")
     person = json.loads(row[0])
+    privacy = LocalPrivacy(conn)
+    if is_privacy_mode() and privacy.person_living(person):
+        return f"{gramps_id} is {LIVING}: no biography in privacy mode."
 
     # Name
-    pname = person.get("primary_name", {})
-    first = pname.get("first_name", "")
-    surnames = pname.get("surname_list", [])
-    last = surnames[0].get("surname", "") if surnames else ""
-    full_name = f"{first} {last}".strip()
+    full_name = person_name(person)
 
     # Load all events for this person
     event_rows = {
         h: json.loads(j)
         for h, j in conn.execute("SELECT handle, json_data FROM event")
     }
+    if is_privacy_mode():
+        for refs in [person.get("event_ref_list", [])] + [
+            (privacy.get("family", h) or {}).get("event_ref_list", [])
+            for h in person.get("family_list", [])
+        ]:
+            for ref in refs:
+                handle = ref.get("ref", "")
+                if handle in event_rows and privacy.event_private(handle):
+                    # Reason: keep only type and year; citations can name the person.
+                    shown = {"type": event_rows[handle].get("type")}
+                    if not privacy.event_year_private(handle):
+                        date = year_only_date(event_rows[handle].get("date"))
+                        # A biography leaves out an unknown date altogether.
+                        shown["date"] = date if "dateval" in date else {}
+                    event_rows[handle] = shown
 
     # Collect spouse handles for marriage events
     family_rows = {
@@ -277,11 +292,7 @@ def prepare_biography(
         ).fetchone()
         if not sr:
             return ""
-        sp = json.loads(sr[0])
-        sn = sp.get("primary_name", {})
-        sf = sn.get("first_name", "")
-        ss = sn.get("surname_list", [{}])[0].get("surname", "")
-        return f"{sf} {ss}".strip()
+        return privacy.name(json.loads(sr[0]))
 
     def _ev_type_str(ev: dict) -> str:
         """Resolve Gramps event type to a human-readable string."""
