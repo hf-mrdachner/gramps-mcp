@@ -102,17 +102,41 @@ _OPEN_ENDED = (2, 7)  # after, from
 _OPEN_ENDED_YEARS = 50
 
 
-# A standalone year in a free-text date, or a decade such as 1850s or 1850er.
-_TEXT_YEAR = re.compile(r"(?<!\d)(1\d{3}|20\d{2})(?!\d)(s\b|er\b)?")
-_TEXT_OPEN_ENDED = re.compile(r"\b(after|from|since|nach|ab|seit)\b", re.IGNORECASE)
+# Free-text dates count only if the whole text is understood. Reason: a record
+# number or half a range taken for an early year would expose a living person.
+_MONTH = (
+    r"(?:jan(?:uary?|uar)?|jän(?:ner)?|feb(?:ruary|ruar)?|m(?:ar(?:ch)?|är(?:z)?|rz)"
+    r"|apr(?:il)?|ma[iy]|june?|juni|july?|juli|aug(?:ust)?|sept?(?:ember)?"
+    r"|o[ck]t(?:ober)?|nov(?:ember)?|de[cz](?:ember)?)\.?"
+)
+_YEAR = r"((?:1[5-9]|20)\d\d)(ern?(?: jahren?)?|'?s)?"
+_TEXT_DATE = (
+    rf"(?:(?:\d\d?\.? )?{_MONTH} |{_MONTH} \d\d?,? |\d\d?\. ?\d\d?\. ?)?{_YEAR}"
+    r"(?:-\d\d-\d\d)?"
+)
+_TEXT_PREFIX = (
+    r"(?:(ab|after|from|nach|seit|since) |(?:about|abt\.?|bef\.?|before|between|bis"
+    r"|ca\.?|circa|etwa|in den|in the|in|um|vor|zwischen) ?)?"
+)
+_TEXT_PATTERN = re.compile(
+    rf"{_TEXT_PREFIX}{_TEXT_DATE}(?: ?(?:-|–|/|und|and|bis|to) ?{_TEXT_DATE})?",
+    re.IGNORECASE,
+)
+_WESTERN_CALENDARS = (0, 1, 6)
 
 
 def _latest_text_year(text: str) -> Optional[int]:
-    """Return the latest year a free-text date can mean, or None if it has none."""
-    years = [int(y) + (9 if decade else 0) for y, decade in _TEXT_YEAR.findall(text)]
-    if not years:
+    """Return the latest year of a free-text date, None if not fully understood."""
+    match = _TEXT_PATTERN.fullmatch(" ".join(text.split()))
+    if not match:
         return None
-    return max(years) + (_OPEN_ENDED_YEARS if _TEXT_OPEN_ENDED.search(text) else 0)
+    open_ended, *found = match.groups()
+    years = [
+        int(year) + (9 if decade else 0)
+        for year, decade in zip(found[::2], found[1::2])
+        if year
+    ]
+    return max(years) + (_OPEN_ENDED_YEARS if open_ended else 0)
 
 
 def _latest_year(date: dict) -> Optional[int]:
@@ -126,6 +150,8 @@ def _latest_year(date: dict) -> Optional[int]:
     ]
     convert = _TO_GREGORIAN.get(date.get("calendar") or 0)
     if not years:
+        if (date.get("calendar") or 0) not in _WESTERN_CALENDARS:
+            return None
         # Reason: SQLite stores free text as "text", the XML parser as "string".
         return _latest_text_year(date.get("text") or date.get("string") or "")
     if convert is None:
@@ -156,7 +182,9 @@ def _extract_birth_year(
         ) or _own_events(
             person_data, get_event, _BIRTH_TYPES, _CHILD_ROLES.__contains__
         )
-        return _latest_year(births[0].get("date") or {}) if births else None
+        # Reason: with several birth events the latest keeps the person protected.
+        years = [_latest_year(birth.get("date") or {}) for birth in births]
+        return max((year for year in years if year is not None), default=None)
     birth_ref_index = person_data.get("birth_ref_index", -1)
     if birth_ref_index < 0:
         return None

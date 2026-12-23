@@ -148,8 +148,9 @@ order (Gramps Web uses its own estimate):
    children or parents put it at least 140 years ago.
 5. No evidence at all: living.
 
-Years in free-text dates such as "12 Dez 1850" are used too. For date ranges the
-latest year counts, and "after" dates count as up to 50 years later, as in Gramps.
+Years in free-text dates such as "12 Dez 1850" are used too, if the whole text is
+understood as a date. For date ranges and several birth events the latest year
+counts, and "after" dates count as up to 50 years later, as in Gramps.
 
 All tools then show `[Living]` instead of the name, and hide dates and places of
 that person's events. Family events such as a marriage show only

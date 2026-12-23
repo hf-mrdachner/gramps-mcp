@@ -47,9 +47,13 @@ Details:
   and ignores links between persons in a family loop (own ancestor). The real
   tree has 33 such persons.
 - Step 3 protects, so it follows all links, including those excluded above.
-- Free-text dates: the latest four-digit year counts. Words like "after", "from",
-  "nach", "ab", "seit" add 50 years, as for structured dates; decades
-  ("1850s", "1850er") add 9.
+- Several own birth events: the latest usable year counts.
+- Free-text dates count only if the whole text is understood as a Western date
+  from 1500 on (German or English, optionally a range); otherwise a record number
+  or half a range could be taken for an early year. The later year counts. Words
+  like "after", "from", "nach", "ab", "seit" add 50 years, as for structured
+  dates; decades ("1850s", "1850er") add 9. On the real tree 4,084 of 4,253
+  free-text dates are understood.
 - Unreadable persons stay living. Other unreadable records give no evidence. One
   of them could hide the recent ancestor needed for step 3; this is accepted.
 

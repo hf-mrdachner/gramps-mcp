@@ -6,7 +6,7 @@ All data is generated in the tests; nothing needs a database.
 
 import pytest
 
-from gramps_mcp._living import Evidence, _latest_year
+from gramps_mcp._living import Evidence, _extract_birth_year, _latest_year
 
 
 @pytest.mark.parametrize("key", ["text", "string"])
@@ -14,11 +14,15 @@ from gramps_mcp._living import Evidence, _latest_year
     "text,year",
     [
         ("12 Dez 1850", 1850), ("ca. 1850", 1850), ("03.04.1850", 1850),
+        ("März 1850", 1850), ("1. Mär 1850", 1850), ("March 12, 1850", 1850),
+        ("1850-03-12", 1850), ("vor 1850", 1850), ("Sept. 1850", 1850),
         # The later year counts, because it keeps more persons protected
-        ("1850, laut Quelle 1931", 1931),
+        ("1850-1931", 1931), ("zwischen 1850 und 1931", 1931),
+        ("1850 / 1931", 1931),
         ("nach 1850", 1900), ("after 1850", 1900), ("ab 1850", 1900),
         ("seit 1850", 1900), ("from 1850", 1900), ("Nach 1850", 1900),
-        ("1850er", 1859), ("1850s", 1859),
+        ("1850er", 1859), ("1850s", 1859), ("1850's", 1859),
+        ("in den 1850er Jahren", 1859), ("nach 1850er", 1909),
         ("unbekannt", None), ("18500", None), ("", None),
     ],
 )
@@ -26,6 +30,49 @@ def test_year_from_free_text(key, text, year):
     """SQLite keeps free-text dates under "text", the XML parser under "string"."""
     date = {"modifier": 6, "dateval": [0, 0, 0, False], key: text}
     assert _latest_year(date) == year
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "12.3.52 (Nr. 1234)", "1850, laut Quelle 1931", "1900-30", "1900/30",
+        "zwischen 1900 und 30", "1370 AH", "1370", "nicht vor 1890",
+        "not before 1890", "frühestens 1890", "1890 oder später", "1890+", ">1890",
+        "nach1890", "1890?", "Nr. 1890", "1890 12",
+    ],
+)
+def test_free_text_that_is_not_clearly_a_date_is_no_evidence(text):
+    """Reason: a wrong early year would expose somebody who may be living."""
+    assert _latest_year({"text": text}) is None
+
+
+@pytest.mark.parametrize("calendar", [2, 3, 4, 5, 99, -1])
+def test_free_text_in_another_calendar_is_no_evidence(calendar):
+    assert _latest_year({"calendar": calendar, "text": "1850"}) is None
+
+
+@pytest.mark.parametrize("years", [(0, 1950), (1950, 0), (1850, 1950)])
+def test_latest_of_several_recorded_births_counts(years):
+    """An undated or older second birth event must not hide the recent one."""
+    persons = {
+        "p": [(BIRTH, PRIMARY, year) for year in years],
+        "c": [(BIRTH, PRIMARY, 1880)],
+    }
+    assert _cleared(persons, [("p", None, ["c"], [])]) == set()
+
+
+def test_recorded_birth_replaces_the_own_events_as_evidence():
+    """An occupation wrongly dated 1800 says nothing about the parent."""
+    persons = {"p": [], "c": [(BIRTH, PRIMARY, 1950), (OCCUPATION, PRIMARY, 1800)]}
+    assert _cleared(persons, [("p", None, ["c"], [])]) == set()
+
+
+def test_recorded_birth_stops_evidence_from_below():
+    persons = {
+        "g": [], "p": [(BIRTH, PRIMARY, 1950)], "c": [(BIRTH, PRIMARY, 1700)],
+    }
+    families = [("g", None, ["p"], []), ("p", None, ["c"], [])]
+    assert _cleared(persons, families) == set()
 
 
 def test_structured_year_wins_over_text():
@@ -188,3 +235,21 @@ def test_attending_a_death_is_not_the_own_death():
     """With the role Family it is somebody else's death; the mother lived on."""
     persons = {"m": [(DEATH, FAMILY, 1880)], "c": []}
     assert _cleared(persons, [(None, "m", ["c"], [])]) == {"m"}
+
+
+def test_latest_recorded_birth_decides_the_living_status():
+    events = {
+        "a": {"type": "Birth", "date": {"dateval": [0, 0, 1850, False]}},
+        "b": {"type": "Birth", "date": {"dateval": [0, 0, 1950, False]}},
+    }
+    person = {"event_ref_list": [{"ref": h, "role": "Primary"} for h in events]}
+    assert _extract_birth_year(person, events.get) == 1950
+
+
+def test_recorded_birth_stops_evidence_from_above():
+    """Born 1905 is older than 120 years, but the child may still be living."""
+    persons = {
+        "g": [(BIRTH, PRIMARY, 1700)], "p": [(BIRTH, PRIMARY, 1905)], "c": [],
+    }
+    families = [("g", None, ["p"], []), ("p", None, ["c"], [])]
+    assert _cleared(persons, families) == set()
