@@ -7,10 +7,19 @@ the SQLite and XML backends.
 
 import datetime
 import re
-from typing import Callable, List, Optional
+from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 # Persons born at least this many years ago count as deceased.
 MAX_AGE = 120
+
+# Extra years required when only relatives show that a person is historical.
+# Reason: a single wrong link or date must not expose somebody.
+_RELATIVES_MARGIN = 20
+
+# Years between the birth of a parent and that of a child
+_MIN_PARENT_AGE = 12
+_MAX_MOTHER_AGE = 60
+_MAX_FATHER_AGE = 90
 
 # Roles that make an event "the person's own" (EventRoleType ints as stored in
 # SQLite, strings as returned by the XML and Web backends). A living witness
@@ -177,3 +186,207 @@ def _is_living_local(person_data: dict, get_event: Optional[Callable] = None) ->
     if birth_year is not None:
         return birth_year > (datetime.date.today().year - MAX_AGE)
     return True  # Reason: no death and no usable birth year — conservative
+
+
+_BIRTH_RELATIONS = {1, "Birth", "", None}
+
+# A parent link: (parent handle, True for the father)
+_Parents = Dict[str, List[Tuple[str, bool]]]
+
+
+def _lower(bounds: Dict[str, int], handle: str, year: int) -> None:
+    """Record a latest possible year unless a lower one is already known."""
+    if year < bounds.get(handle, year + 1):
+        bounds[handle] = year
+
+
+def _peel(handles: Iterable[str], before: dict, after: dict) -> List[str]:
+    """
+    Return the handles in an order in which everything in before comes first.
+
+    Handles inside a loop, or behind one, are missing from the result.
+    """
+    waiting = {h: len(before.get(h, ())) for h in handles}
+    ready = [h for h, count in waiting.items() if not count]
+    for handle in ready:  # grows while it is read
+        for other in after.get(handle, ()):
+            waiting[other] -= 1
+            if not waiting[other]:
+                ready.append(other)
+    return ready
+
+
+class Evidence:
+    """
+    Finds persons who are historical judging by their events and relatives.
+
+    Feed it all persons, families and events of a tree, then call cleared().
+    """
+
+    def __init__(self):
+        """Start without any data."""
+        self._persons: Dict[str, dict] = {}
+        self._families: List[dict] = []
+        self._events: Dict[str, dict] = {}
+
+    def add(self, table: str, obj: dict) -> None:
+        """
+        Add one object, in any order. Only the fields needed are kept.
+
+        Args:
+            table (str): "person", "family" or "event"; others are ignored.
+            obj (dict): Raw or normalised Gramps object.
+        """
+        if table == "person":
+            self._persons[obj.get("handle", "")] = {
+                "event_ref_list": obj.get("event_ref_list") or []
+            }
+        elif table == "family":
+            self._families.append({
+                key: obj.get(key)
+                for key in (
+                    "father_handle", "mother_handle", "child_ref_list",
+                    "event_ref_list",
+                )
+            })
+        elif table == "event":
+            self._events[obj.get("handle", "")] = {
+                "type": obj.get("type"), "date": obj.get("date"),
+            }
+
+    def _years(self, obj: dict) -> List[int]:
+        """Return the years of a person's or family's own events."""
+        years = []
+        for ref in obj.get("event_ref_list") or []:
+            event = self._events.get(ref.get("ref", ""))
+            if not event or _role(ref) not in _PRINCIPAL_ROLES:
+                continue
+            year = _latest_year(event["date"] or {})
+            if year is not None:
+                years.append(year)
+        return years
+
+    def _parent_links(self) -> Tuple[_Parents, _Parents]:
+        """Return each child's parents: over all links, and over birth links only."""
+        every: _Parents = {}
+        by_birth: _Parents = {}
+        for family in self._families:
+            for key, relation in (("father_handle", "frel"), ("mother_handle", "mrel")):
+                parent = family[key]
+                if parent not in self._persons:
+                    continue
+                link = (parent, key == "father_handle")
+                for ref in family["child_ref_list"] or []:
+                    child = ref.get("ref", "")
+                    if child not in self._persons:
+                        continue
+                    every.setdefault(child, []).append(link)
+                    if _type_value(ref.get(relation)) in _BIRTH_RELATIONS:
+                        by_birth.setdefault(child, []).append(link)
+        return every, by_birth
+
+    def _children_first(self, parents: _Parents) -> List[str]:
+        """
+        Order all persons so that children come before their parents.
+
+        Links inside a loop (somebody is their own ancestor) are removed from
+        parents: at least one of them is wrong, and nobody knows which.
+        """
+        up, down = _both_directions(parents)
+        # Reason: peeling from both ends leaves the loops and what lies between.
+        in_loop = set(self._persons) - set(_peel(self._persons, down, up))
+        in_loop -= set(_peel(self._persons, up, down))
+        for child in in_loop:
+            parents[child] = [p for p in parents[child] if p[0] not in in_loop]
+        up, down = _both_directions(parents)
+        return _peel(self._persons, down, up)
+
+    def cleared(self, today_year: Optional[int] = None) -> Set[str]:
+        """
+        Return the persons who count as deceased because of evidence.
+
+        Persons with a recorded birth year are never included; it alone decides.
+
+        Args:
+            today_year (Optional[int]): Current year; for tests.
+
+        Returns:
+            Set[str]: Handles of the persons cleared.
+        """
+        limit = (today_year or datetime.date.today().year) - MAX_AGE
+        births: Dict[str, int] = {}
+        deaths: Dict[str, int] = {}
+        # Latest possible birth year per person
+        bounds: Dict[str, int] = {}
+        for handle, person in self._persons.items():
+            birth = _extract_birth_year(person, self._events.get)
+            if birth is not None:
+                births[handle] = birth
+            for year in self._years(person):
+                _lower(bounds, handle, year)
+            for event in _own_events(
+                person, self._events.get, _DEATH_TYPES, _OWN_ROLES.__contains__
+            ):
+                year = _latest_year(event["date"] or {})
+                if year is not None:
+                    _lower(deaths, handle, year)
+        for family in self._families:
+            for key in ("father_handle", "mother_handle"):
+                if family[key] in self._persons:
+                    for year in self._years(family):
+                        _lower(bounds, family[key], year)
+        bounds.update(births)
+        by_own_events = {h for h, year in bounds.items() if year <= limit}
+
+        every, by_birth = self._parent_links()
+        order = self._children_first(by_birth)
+
+        def up() -> None:
+            for child in order:
+                if child in bounds:
+                    for parent, _ in by_birth.get(child, ()):
+                        if parent not in births:
+                            _lower(bounds, parent, bounds[child] - _MIN_PARENT_AGE)
+
+        def down() -> None:
+            for child in reversed(order):
+                if child in births:
+                    continue
+                for parent, is_father in by_birth.get(child, ()):
+                    if parent in bounds:
+                        age = _MAX_FATHER_AGE if is_father else _MAX_MOTHER_AGE
+                        _lower(bounds, child, bounds[parent] + age)
+                    if parent in deaths:
+                        _lower(bounds, child, deaths[parent] + int(is_father))
+
+        up()
+        down()
+        up()
+        by_relatives = {
+            h for h, year in bounds.items() if year <= limit - _RELATIVES_MARGIN
+        }
+        recent = {h for h, year in births.items() if year > limit}
+        protected = _descendants(recent, _both_directions(every)[1])
+        return (by_own_events | by_relatives) - set(births) - protected
+
+
+def _both_directions(parents: _Parents) -> Tuple[dict, dict]:
+    """Return {child: [parents]} and {parent: [children]} without the roles."""
+    up = {child: [parent for parent, _ in links] for child, links in parents.items()}
+    down: Dict[str, List[str]] = {}
+    for child, links in up.items():
+        for parent in links:
+            down.setdefault(parent, []).append(child)
+    return up, down
+
+
+def _descendants(start: Set[str], children: Dict[str, List[str]]) -> Set[str]:
+    """Return everybody below the given persons, also across loops."""
+    found: Set[str] = set()
+    waiting = list(start)
+    while waiting:
+        for child in children.get(waiting.pop(), ()):
+            if child not in found:
+                found.add(child)
+                waiting.append(child)
+    return found
