@@ -36,6 +36,7 @@ import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
 from ._gramps_db import GrampsXmlDB
+from ._privacy_local import LocalPrivacy
 from .client import GrampsAPIError
 
 logger = logging.getLogger(__name__)
@@ -584,6 +585,10 @@ class GrampsSqliteDB(GrampsXmlDB):
         self.notes        = LazyDict(conn, "note",       _normalize_generic)
         self.media        = LazyDict(conn, "media",      _normalize_generic)
         self.repositories = LazyDict(conn, "repository", _normalize_generic)
+
+    def privacy(self) -> LocalPrivacy:
+        """Return the living checks for this database."""
+        return LocalPrivacy(conn=self._conn)
 
     def search_candidates(self, obj_type: str, query_lower: str) -> List[Dict]:
         """

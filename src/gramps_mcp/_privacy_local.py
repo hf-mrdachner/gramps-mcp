@@ -12,6 +12,7 @@ from ._living import (  # noqa: F401 - partly re-exported by privacy.py
     _OTHER_ROLES,
     _OWN_ROLES,
     _PRINCIPAL_ROLES,
+    Evidence,
     _extract_birth_year,
     _is_birth,
     _is_living_local,
@@ -149,6 +150,9 @@ class _OwnerIndex:
         self.notes: dict = {}
         # Notes of records that belong to nobody (only with damaged records)
         self.public_notes: set = set()
+        # Persons who are historical judging by their events and relatives
+        self.cleared: set = set()
+        evidence = Evidence()
         for table in ("person", "family", "event"):
             for obj in load(table):
                 if isinstance(obj, str):
@@ -156,11 +160,13 @@ class _OwnerIndex:
                     continue
                 if table == "event" and _is_birth(obj):
                     self.births.add(obj.get("handle"))
+                evidence.add(table, obj)
                 entry = (table, {k: obj[k] for k in _INDEXED_FIELDS if k in obj})
                 for handle in _refs(obj.get("event_ref_list")):
                     self.events.setdefault(handle, []).append(entry)
                 for handle in _note_handles(obj):
                     self.notes.setdefault(handle, []).append(entry)
+        self.cleared = evidence.cleared()
         if not self.damaged:
             return
         # Reason: with damaged records, notes without an owner are hidden. The
@@ -226,7 +232,6 @@ class LocalPrivacy:
         """
         self._conn = conn
         self._xml_db = xml_db
-        self._xml_index: Optional[_OwnerIndex] = None
 
     def get(self, table: str, handle: Optional[str]) -> Optional[dict]:
         """Return one object by type and handle, or None."""
@@ -268,15 +273,24 @@ class LocalPrivacy:
         """Return the current owner index."""
         if self._conn is not None:
             return _sqlite_index(self._conn, self._all)
-        if self._xml_index is None:
-            self._xml_index = _OwnerIndex(self._all)
-        return self._xml_index
+        # Reason: kept on the database object, whose data never changes, because
+        # single checks create a new LocalPrivacy each time.
+        if self._xml_db.owner_index is None:
+            self._xml_db.owner_index = _OwnerIndex(self._all)
+        return self._xml_db.owner_index
 
     def person_living(self, person: Optional[dict]) -> bool:
-        """Return True if the person counts as living."""
-        return bool(person) and _is_living_local(
+        """
+        Return True if the person counts as living.
+
+        Own death and birth decide first; without them, the evidence from other
+        events and relatives does (see Evidence).
+        """
+        if not person or not _is_living_local(
             person, lambda handle: self.get("event", handle)
-        )
+        ):
+            return False
+        return person.get("handle") not in self._index().cleared
 
     def family_living(self, family: dict) -> bool:
         """Return True if either partner of the family counts as living."""
