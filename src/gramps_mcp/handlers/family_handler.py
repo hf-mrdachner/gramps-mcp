@@ -23,6 +23,7 @@ Provides clean, direct formatting of family data from handles.
 import logging
 
 from ..models.api_calls import ApiCalls
+from ..privacy import PrivacyFilter
 from .date_handler import format_date
 from .place_handler import format_place
 from .url_utils import url_description
@@ -56,6 +57,7 @@ async def format_family(client, tree_id: str, handle: str) -> str:
         if not family_data:
             return f"• **Family {handle}**\n  Family not found\n\n"
 
+        privacy = PrivacyFilter(client, tree_id)
         gramps_id = family_data.get("gramps_id", "")
         result = ""
 
@@ -71,7 +73,7 @@ async def format_family(client, tree_id: str, handle: str) -> str:
                     ApiCalls.GET_PERSON, tree_id=tree_id, handle=father_handle
                 )
                 if father_data:
-                    father_name = _extract_person_name(father_data)
+                    father_name = await privacy.name(father_data)
                     father_gender = _get_gender_letter(father_data.get("gender", 2))
                     father_id = father_data.get("gramps_id", "")
                     family_members.append(
@@ -88,7 +90,7 @@ async def format_family(client, tree_id: str, handle: str) -> str:
                     ApiCalls.GET_PERSON, tree_id=tree_id, handle=mother_handle
                 )
                 if mother_data:
-                    mother_name = _extract_person_name(mother_data)
+                    mother_name = await privacy.name(mother_data)
                     mother_gender = _get_gender_letter(mother_data.get("gender", 2))
                     mother_id = mother_data.get("gramps_id", "")
                     family_members.append(
@@ -112,6 +114,8 @@ async def format_family(client, tree_id: str, handle: str) -> str:
             if i < len(events):
                 event = events[i]
                 event_type = event.get("type", "")
+                if event_type.lower() in ("marriage", "divorce"):
+                    event = await privacy.event(event)
 
                 if event_type.lower() == "marriage":
                     marriage_date = format_date(event.get("date", {}))
@@ -147,7 +151,7 @@ async def format_family(client, tree_id: str, handle: str) -> str:
                             ApiCalls.GET_PERSON, tree_id=tree_id, handle=child_handle
                         )
                         if child_data:
-                            child_name = _extract_person_name(child_data)
+                            child_name = await privacy.name(child_data)
                             child_gender = _get_gender_letter(
                                 child_data.get("gender", 2)
                             )
@@ -243,18 +247,6 @@ async def format_family(client, tree_id: str, handle: str) -> str:
     except Exception as e:
         logger.debug(f"Failed to format family {handle}: {e}")
         return f"• **Family {handle}**\n  Error formatting family: {str(e)}\n\n"
-
-
-def _extract_person_name(person_data: dict) -> str:
-    """Extract full name from person data."""
-    primary_name = person_data.get("primary_name", {})
-    if primary_name:
-        given_name = primary_name.get("first_name", "")
-        surname_list = primary_name.get("surname_list", [])
-        surname = surname_list[0].get("surname", "") if surname_list else ""
-        full_name = f"{given_name} {surname}".strip()
-        return full_name if full_name else ""
-    return ""
 
 
 def _get_gender_letter(gender: int) -> str:

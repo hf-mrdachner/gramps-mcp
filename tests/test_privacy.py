@@ -204,7 +204,8 @@ class TestRedactIfLiving:
         monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
         person = _person(birth_year=1950, death_ref_index=1)
         person.update({"handle": "x", "primary_name": {"first_name": "John",
-            "surname_list": [{"surname": "Smith"}]}, "event_ref_list": [],
+            "surname_list": [{"surname": "Smith"}]},
+            "event_ref_list": [{"ref": "h_ev_birth_john"}, {"ref": "h_ev_death_john"}],
             "note_list": [], "media_list": []})
         result = await redact_if_living(person, sqlite_client, "default")
         assert result["primary_name"]["first_name"] == "John"
@@ -299,3 +300,130 @@ class TestFormatFamilyDetailPrivacy:
         from gramps_mcp.handlers.family_detail_handler import format_family_detail
         result = await format_family_detail(sqlite_client, "default", "h_fa_smith")
         assert "Jane" in result
+
+
+# ---------------------------------------------------------------------------
+# Status / instructions (#70)
+# ---------------------------------------------------------------------------
+
+class TestPrivacyStatus:
+    def test_status_line_off(self, monkeypatch):
+        from gramps_mcp.privacy import privacy_status_line
+        monkeypatch.delenv("GRAMPS_PRIVACY_MODE", raising=False)
+        assert privacy_status_line().startswith("Privacy mode: OFF")
+
+    def test_status_line_on_names_the_exception(self, monkeypatch):
+        from gramps_mcp.privacy import privacy_status_line
+        monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
+        line = privacy_status_line()
+        assert line.startswith("Privacy mode: ON")
+        assert "free text" in line
+
+    def test_instructions_on_explain_marker_and_gaps(self, monkeypatch):
+        from gramps_mcp.privacy import privacy_instructions
+        monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
+        text = privacy_instructions()
+        assert "[Living]" in text
+        assert "NOT redacted: free text" in text
+
+    def test_server_instructions_include_privacy(self, monkeypatch):
+        from gramps_mcp.server import build_instructions
+        monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
+        assert "Privacy mode: ON" in build_instructions()
+        monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "false")
+        assert "Privacy mode: OFF" in build_instructions()
+
+
+# ---------------------------------------------------------------------------
+# Open-ended birth dates and the GRAMPS_PRIVACY_MODE setting
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "modifier,dateval,year",
+    [
+        (0, [1, 1, 1900, False], 1900),
+        (1, [0, 0, 1900, False], 1900),
+        (4, [0, 0, 1900, False, 0, 0, 1960, False], 1960),
+        (5, [0, 0, 1900, False, 0, 0, 1960, False], 1960),
+        (2, [0, 0, 1900, False], 1950),
+        (7, [0, 0, 1900, False], 1950),
+    ],
+)
+def test_birth_year_is_the_latest_possible_one(modifier, dateval, year):
+    event = {"date": {"modifier": modifier, "dateval": dateval}}
+    person = {"birth_ref_index": 0, "extended": {"events": [event]}}
+    assert _extract_birth_year(person) == year
+
+
+@pytest.mark.parametrize(
+    "value,active",
+    [("1", True), ("yes", True), ("On", True), ("true ", True), ("ture", True),
+     ("0", False), ("no", False), ("off", False), ("", False), (" False", False)],
+)
+def test_privacy_mode_spellings(monkeypatch, value, active):
+    """A value that is not understood must not switch the protection off."""
+    monkeypatch.setenv("GRAMPS_PRIVACY_MODE", value)
+    assert is_privacy_mode() is active
+
+
+def test_instructions_work_with_incomplete_web_config(monkeypatch):
+    """server.py builds them at import; a config error must not stop it."""
+    from gramps_mcp.server import build_instructions
+
+    monkeypatch.setenv("GRAMPS_API_URL", "https://example.org")
+    monkeypatch.delenv("GRAMPS_USERNAME", raising=False)
+    monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
+    assert "Privacy mode: ON" in build_instructions()
+
+
+@pytest.mark.parametrize(
+    "calendar,year,earliest,latest",
+    [
+        (0, 1900, 1900, 1900),
+        (2, 5740, 1979, 1980),  # Hebrew
+        (3, 8, 1799, 1800),  # French Republican
+        (4, 1359, 1980, 1981),  # Persian
+        (5, 1400, 1979, 1981),  # Islamic
+    ],
+)
+def test_birth_year_is_converted_to_gregorian(calendar, year, earliest, latest):
+    event = {"date": {"calendar": calendar, "dateval": [1, 1, year, False]}}
+    person = {"birth_ref_index": 0, "extended": {"events": [event]}}
+    assert earliest <= _extract_birth_year(person) <= latest
+
+
+def test_unknown_calendar_counts_as_unknown_year():
+    event = {"date": {"calendar": 99, "dateval": [1, 1, 1400, False]}}
+    assert _extract_birth_year({"birth_ref_index": 0, "extended": {"events": [event]}}) is None
+
+
+@pytest.mark.parametrize(
+    "attributes,expected",
+    [
+        ({"val": "1900", "type": "from"}, 1950),
+        ({"val": "1900", "type": "to"}, 1900),
+        ({"val": "1400", "cformat": "Islamic"}, 1980),
+    ],
+)
+def test_xml_dates_keep_modifier_and_calendar(attributes, expected):
+    from xml.etree.ElementTree import Element
+
+    from gramps_mcp._gramps_parsers import _parse_date
+
+    event = {"date": _parse_date(Element("dateval", attributes))}
+    person = {"birth_ref_index": 0, "extended": {"events": [event]}}
+    assert _extract_birth_year(person) == expected
+
+
+def test_xml_person_ignores_death_with_other_role():
+    from xml.etree.ElementTree import fromstring
+
+    from gramps_mcp._gramps_parsers import _parse_person
+
+    events = {"b": {"type": "Birth"}, "d": {"type": "Death"}}
+    person = _parse_person(fromstring(
+        '<person handle="_p" id="I1"><eventref hlink="d" role="Witness"/>'
+        '<eventref hlink="b" role="Primary"/></person>'
+    ), events)
+    assert (person["birth_ref_index"], person["death_ref_index"]) == (1, -1)

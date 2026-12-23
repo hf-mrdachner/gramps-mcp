@@ -32,6 +32,7 @@ from ..client import GrampsAPIError, GrampsWebAPIClient
 from ..config import get_settings
 from ..models.api_calls import ApiCalls
 from ..models.parameters.reports_params import ReportFileParams
+from ..privacy import is_privacy_mode, report_privacy_options
 from ..utils import get_gramps_id_from_handle, html_to_markdown
 from .search_basic import with_client
 
@@ -62,6 +63,9 @@ async def _format_recent_changes(
         # Extract transaction information
         timestamp = transaction.get("timestamp", "Unknown time")
         description = transaction.get("description", "Transaction")
+        if is_privacy_mode():
+            # Reason: Gramps writes the person's name into the description.
+            description = "Transaction"
 
         # Convert timestamp to human readable format
         if isinstance(timestamp, (int, float)):
@@ -197,7 +201,11 @@ async def get_descendants_tool(client, arguments: Dict) -> List[TextContent]:
         tree_id = settings.gramps_tree_id
 
         # Prepare report options with default of 5 generations
-        report_options = {"pid": gramps_id, "off": "html"}
+        report_options = {
+            "pid": gramps_id,
+            "off": "html",
+            **report_privacy_options(),
+        }
         # Use provided max_generations or default to 5
         generations = max_generations if max_generations is not None else 5
         report_options["gen"] = str(generations)
@@ -290,7 +298,11 @@ async def get_ancestors_tool(client, arguments: Dict) -> List[TextContent]:
         tree_id = settings.gramps_tree_id
 
         # Prepare report options with default of 5 generations
-        report_options = {"pid": gramps_id, "off": "html"}
+        report_options = {
+            "pid": gramps_id,
+            "off": "html",
+            **report_privacy_options(),
+        }
         # Use provided max_generations or default to 5
         generations = max_generations if max_generations is not None else 5
         report_options["maxgen"] = str(generations)

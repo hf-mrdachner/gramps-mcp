@@ -44,6 +44,7 @@ from ._gramps_parsers_ext import (
     _parse_repository,
     _parse_source,
 )
+from ._privacy_local import LIVING, _is_living_local, is_privacy_mode
 from .client import GrampsAPIError
 
 logger = logging.getLogger(__name__)
@@ -212,10 +213,17 @@ def _full_name(person: Dict) -> str:
     return f"{first} {surnames}".strip() or "Unknown"
 
 
+def _is_hidden(person: Dict, events: Dict[str, Dict]) -> bool:
+    """Return True if privacy mode forbids showing this person."""
+    return is_privacy_mode() and _is_living_local(person, events.get)
+
+
 def _person_summary(person: Dict, events: Dict[str, Dict]) -> str:
     """Format a person as an HTML fragment with name, ID, and vital years."""
-    name = _full_name(person)
     gid = person.get("gramps_id", "")
+    if _is_hidden(person, events):
+        return f"<strong>{LIVING}</strong> ({gid})"
+    name = _full_name(person)
     event_refs = person.get("event_ref_list", [])
 
     birth_year = ""
@@ -500,7 +508,7 @@ class GrampsXmlDB:
 
     def traverse_ancestors(self, start: Dict, max_gen: int) -> str:
         """BFS up the family tree; return HTML for html_to_markdown."""
-        name = _full_name(start)
+        name = LIVING if _is_hidden(start, self.events) else _full_name(start)
         gid = start["gramps_id"]
         html = [f"<h1>Ancestors of {name} ({gid})</h1>"]
         labels = {1: "Parents", 2: "Grandparents", 3: "Great-grandparents"}
@@ -540,7 +548,7 @@ class GrampsXmlDB:
 
     def traverse_descendants(self, start: Dict, max_gen: int) -> str:
         """BFS down the family tree; return HTML for html_to_markdown."""
-        name = _full_name(start)
+        name = LIVING if _is_hidden(start, self.events) else _full_name(start)
         gid = start["gramps_id"]
         html = [f"<h1>Descendants of {name} ({gid})</h1>"]
         labels = {1: "Children", 2: "Grandchildren", 3: "Great-grandchildren"}

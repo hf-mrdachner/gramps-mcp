@@ -147,6 +147,7 @@ from .tools.search_details import (
 from .tools.wikitree_export import prepare_biography_tool
 from .client import get_client
 from .gramps_id import resolve_handles
+from .privacy import privacy_instructions
 
 
 # Simple analysis models for tools that use direct dict access
@@ -1006,12 +1007,9 @@ TOOL_GROUPS: dict[str, list[str]] = {
 }
 
 
-# Create FastMCP app with stateless HTTP (no SSE)
-app = FastMCP(
-    "gramps-genealogy",
-    stateless_http=True,
-    json_response=True,
-    instructions=(
+def build_instructions() -> str:
+    """Server instructions sent on MCP initialize (HTTP and stdio)."""
+    return (
         "Gramps genealogy database — SQLite backend.\n\n"
         "Load a tool-group resource before working in a domain:\n\n"
         "  gramps://tools/person    — create/get/merge/split persons, DNA, notes\n"
@@ -1021,7 +1019,15 @@ app = FastMCP(
         "  gramps://tools/search    — find_anything, ancestors, descendants, tree stats\n"
         "  gramps://tools/admin     — open/close/list databases\n\n"
         "Before writing raw SQLite: always check if an MCP tool covers the operation."
-    ),
+    ) + "\n\n" + privacy_instructions()
+
+
+# Create FastMCP app with stateless HTTP (no SSE)
+app = FastMCP(
+    "gramps-genealogy",
+    stateless_http=True,
+    json_response=True,
+    instructions=build_instructions(),
 )
 
 
@@ -1234,7 +1240,7 @@ async def health_check(request):
 async def run_stdio_server():
     """Run the MCP server with stdio transport."""
     # Create a standard MCP server for stdio transport
-    server = Server("gramps")
+    server = Server("gramps", instructions=build_instructions())
 
     @server.list_tools()
     async def handle_list_tools():

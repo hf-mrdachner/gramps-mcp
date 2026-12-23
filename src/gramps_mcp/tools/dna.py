@@ -34,6 +34,7 @@ from ..models.parameters.dna_params import (
     GetDnaMatchesParams,
     UpdateDnaMatchParams,
 )
+from ..privacy import LocalPrivacy
 
 
 def _get_sqlite_conn(client):
@@ -211,11 +212,7 @@ async def get_dna_matches_tool(arguments: Dict) -> List[TextContent]:
             else:
                 match_gramps_id = match_person_row["gramps_id"]
                 mp = json.loads(match_person_row["json_data"])
-                pname = mp.get("primary_name", {})
-                given = pname.get("first_name", "")
-                slist = pname.get("surname_list", [])
-                surname = slist[0].get("surname", "") if slist else ""
-                match_name = f"{given} {surname}".strip()
+                match_name = LocalPrivacy(conn).name(mp)
 
             dna_match = DnaMatch(match_handle=match_handle)
             if note_handles:

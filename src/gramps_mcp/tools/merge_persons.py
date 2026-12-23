@@ -37,6 +37,7 @@ from ..models.parameters.merge_params import (
     MergePersonsParams,
     SplitPersonParams,
 )
+from ..privacy import LIVING, LocalPrivacy, is_privacy_mode
 
 logger = logging.getLogger(__name__)
 
@@ -110,7 +111,16 @@ async def find_duplicate_persons_tool(arguments: Dict) -> List[TextContent]:
             f"  Low (< 5):                    {len(low)}",
             "",
         ]
+        privacy = LocalPrivacy(conn)
         for c in candidates:
+            # Reason: duplicates share their name and birth year, so showing one
+            # side or the match reasons would reveal the living person.
+            if is_privacy_mode() and any(
+                privacy.person_living(privacy.get("person", handle))
+                for handle in (c.winner_handle, c.loser_handle)
+            ):
+                c.winner_name = c.loser_name = LIVING
+                c.reasons = [LIVING]
             marker = "***" if c.score >= 8 else " * " if c.score >= 5 else "   "
             lines.append(
                 f"{marker} [{c.score:4.1f}]  {c.winner_name!r} ({c.winner_id})"

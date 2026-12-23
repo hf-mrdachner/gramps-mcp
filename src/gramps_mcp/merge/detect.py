@@ -31,6 +31,8 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
+from ..privacy import LocalPrivacy
+
 
 @dataclass
 class DuplicateCandidate:
@@ -382,9 +384,9 @@ def _family_bonus(
     bonus = min(len(shared) * 3.0, 6.0)
     sample = next(iter(shared))
     row = conn.execute(
-        "SELECT given_name, surname FROM person WHERE handle=?", (sample,)
+        "SELECT json_data FROM person WHERE handle=?", (sample,)
     ).fetchone()
-    name = f"{row['given_name']} {row['surname']}".strip() if row else "?"
+    name = LocalPrivacy(conn).name(json.loads(row["json_data"])) if row else "?"
     return bonus, [f"gemeinsame Verwandte: {len(shared)} (z.B. {name})"]
 
 

@@ -35,6 +35,7 @@ from ..handlers.person_detail_handler import format_person_detail
 from ..handlers.place_handler import format_place
 from ..handlers.url_utils import url_description
 from ..models.api_calls import ApiCalls
+from ..privacy import LIVING, PrivacyFilter
 from .search_basic import with_client
 
 logger = logging.getLogger(__name__)
@@ -106,6 +107,7 @@ async def get_event_tool(client, arguments: Dict) -> List[TextContent]:
         handle = arguments.get("handle")
         settings = get_settings()
         tree_id = settings.gramps_tree_id
+        privacy = PrivacyFilter(client, tree_id)
         if not handle:
             raise ValueError("handle or gramps_id is required")
         event = await client.make_api_call(
@@ -113,6 +115,7 @@ async def get_event_tool(client, arguments: Dict) -> List[TextContent]:
         )
         if not event:
             return [TextContent(type="text", text=f"Event {handle} not found")]
+        event = await privacy.event(event)
         gramps_id = event.get("gramps_id", handle)
 
         # Format event details
@@ -120,6 +123,8 @@ async def get_event_tool(client, arguments: Dict) -> List[TextContent]:
         date = format_date(event.get("date", {}))
         place_handle = event.get("place", "")
         place = await format_place(client, tree_id, place_handle, inline=True)
+        if event.get("living"):
+            place = LIVING
         description = event.get("description", "")
 
         lines = [f"## {event_type} — {gramps_id} [{handle}]", ""]
@@ -159,11 +164,7 @@ async def get_event_tool(client, arguments: Dict) -> List[TextContent]:
                         if isinstance(ref, dict)
                         else "Primary"
                     )
-                    pn = person.get("primary_name", {})
-                    given = pn.get("first_name", "")
-                    sl = pn.get("surname_list", [])
-                    surname = sl[0].get("surname", "") if sl else ""
-                    name = f"{given} {surname}".strip() or "?"
+                    name = await privacy.name(person, "?")
                     pid = person.get("gramps_id", "")
                     found.append(f"* {name} ({pid}) — {role}")
                     break
@@ -203,6 +204,7 @@ async def get_place_tool(client, arguments: Dict) -> List[TextContent]:
         handle = arguments.get("handle")
         settings = get_settings()
         tree_id = settings.gramps_tree_id
+        privacy = PrivacyFilter(client, tree_id)
         if not handle:
             raise ValueError("handle or gramps_id is required")
         place = await client.make_api_call(
@@ -236,22 +238,29 @@ async def get_place_tool(client, arguments: Dict) -> List[TextContent]:
             ApiCalls.GET_PEOPLE, tree_id=tree_id, params={"pagesize": 99999}
         )
         event_to_persons: dict = {}
+        event_handles_here = {
+            e.get("handle", "") for e in all_events if e.get("place", "") == handle
+        }
         for person in all_persons:
-            pn = person.get("primary_name", {})
-            given = pn.get("first_name", "")
-            sl = pn.get("surname_list", [])
-            surname = sl[0].get("surname", "") if sl else ""
-            name_str = f"{given} {surname}".strip() or "?"
             pid = person.get("gramps_id", "")
             for ref in person.get("event_ref_list", []):
                 eh = ref.get("ref", "") if isinstance(ref, dict) else ref
-                if eh:
+                # Reason: a living check can cost an API call, so only do it for
+                # persons that are actually shown.
+                if eh in event_handles_here:
+                    name_str = await privacy.name(person, "?")
                     event_to_persons.setdefault(eh, []).append(f"{name_str} ({pid})")
 
         # Collect events at this place
         hits = []
+        hidden = 0
         for event in all_events:
             if event.get("place", "") == handle:
+                event = await privacy.event(event)
+                # Reason: listing the event here would reveal its hidden place.
+                if event.get("living"):
+                    hidden += 1
+                    continue
                 etype = event.get("type", "?")
                 date = format_date(event.get("date", {}))
                 eid = event.get("gramps_id", "")
@@ -260,11 +269,13 @@ async def get_place_tool(client, arguments: Dict) -> List[TextContent]:
                 persons_str = ", ".join(persons) if persons else "—"
                 hits.append((date, f"* {date} — {etype} ({eid}): {persons_str}"))
 
-        lines.append(f"**Events an diesem Ort ({len(hits)}):**")
+        lines.append(f"**Events an diesem Ort ({len(hits) + hidden}):**")
+        if hidden:
+            lines.append(f"* {LIVING}: {hidden} Event(s) lebender Personen ausgeblendet")
         if hits:
             for _, line in sorted(hits):
                 lines.append(line)
-        else:
+        elif not hidden:
             lines.append("* Keine Events gefunden")
 
         return [TextContent(type="text", text="\n".join(lines))]
@@ -287,6 +298,7 @@ async def get_note_tool(client, arguments: Dict) -> List[TextContent]:
         handle = arguments.get("handle")
         settings = get_settings()
         tree_id = settings.gramps_tree_id
+        privacy = PrivacyFilter(client, tree_id)
         if not handle:
             raise ValueError("gramps_id is required")
         note = await client.make_api_call(
@@ -297,6 +309,8 @@ async def get_note_tool(client, arguments: Dict) -> List[TextContent]:
         gramps_id = note.get("gramps_id", handle)
         note_type = note.get("type", "Unknown")
         text = note.get("text", {}).get("string", "")
+        if await privacy.note_hidden(handle):
+            text = f"{LIVING} (text hidden: attached to living persons only)"
 
         lines = [f"## {note_type} Note — {gramps_id} [{handle}]", "", text, ""]
 
@@ -312,11 +326,7 @@ async def get_note_tool(client, arguments: Dict) -> List[TextContent]:
         found = []
         for person in all_persons:
             if handle in person.get("note_list", []):
-                pn = person.get("primary_name", {})
-                given = pn.get("first_name", "")
-                sl = pn.get("surname_list", [])
-                surname = sl[0].get("surname", "") if sl else ""
-                name = f"{given} {surname}".strip() or "?"
+                name = await privacy.name(person, "?")
                 pid = person.get("gramps_id", "")
                 found.append(f"* Person: {name} ({pid})")
 
@@ -354,6 +364,7 @@ async def get_citation_tool(client, arguments: Dict) -> List[TextContent]:
         handle = arguments.get("handle")
         settings = get_settings()
         tree_id = settings.gramps_tree_id
+        privacy = PrivacyFilter(client, tree_id)
         if not handle:
             raise ValueError("handle or gramps_id is required")
         citation = await client.make_api_call(
@@ -453,11 +464,7 @@ async def get_citation_tool(client, arguments: Dict) -> List[TextContent]:
         found = []
         for person in all_persons:
             if handle in person.get("citation_list", []):
-                pn = person.get("primary_name", {})
-                given = pn.get("first_name", "")
-                sl = pn.get("surname_list", [])
-                surname = sl[0].get("surname", "") if sl else ""
-                name = f"{given} {surname}".strip() or "?"
+                name = await privacy.name(person, "?")
                 pid = person.get("gramps_id", "")
                 found.append(f"* Person: {name} ({pid})")
         for family in all_families:
@@ -499,6 +506,7 @@ async def merge_places_tool(client, arguments: Dict) -> List[TextContent]:
 
         settings = get_settings()
         tree_id = settings.gramps_tree_id
+        privacy = PrivacyFilter(client, tree_id)
 
         # Resolve both places
         winners = await client.make_api_call(
@@ -570,6 +578,11 @@ async def merge_places_tool(client, arguments: Dict) -> List[TextContent]:
         lines.append("")
 
         for event in affected_events:
+            event = await privacy.event(event)
+            # Reason: the ID would reveal the hidden place of this event.
+            if event.get("living"):
+                lines.append(f"* Event: {LIVING}")
+                continue
             eid = event.get("gramps_id", "?")
             etype = event.get("type", "?")
             date_str = format_date(event.get("date", {}))
@@ -637,6 +650,7 @@ async def merge_events_tool(client, arguments: Dict) -> List[TextContent]:
 
         settings = get_settings()
         tree_id = settings.gramps_tree_id
+        privacy = PrivacyFilter(client, tree_id)
 
         winners = await client.make_api_call(
             ApiCalls.GET_EVENTS,
@@ -703,8 +717,8 @@ async def merge_events_tool(client, arguments: Dict) -> List[TextContent]:
         affected_families = [f for f in all_families if _has_event_ref(f)]
 
         prefix = "[DRY RUN] " if dry_run else ""
-        winner_date = format_date(winner.get("date", {}))
-        loser_date = format_date(loser.get("date", {}))
+        winner_date = format_date((await privacy.event(winner)).get("date", {}))
+        loser_date = format_date((await privacy.event(loser)).get("date", {}))
         loser_cits = loser.get("citation_list", [])
         winner_cits = winner.get("citation_list", [])
         lines = [
@@ -714,12 +728,9 @@ async def merge_events_tool(client, arguments: Dict) -> List[TextContent]:
             "",
         ]
         for p in affected_persons:
-            pn = p.get("primary_name", {})
-            given = pn.get("first_name", "")
-            sl = pn.get("surname_list", [])
-            surname = sl[0].get("surname", "") if sl else ""
+            name = await privacy.name(p)
             lines.append(
-                f"* Person: {given} {surname}".strip() + f" ({p.get('gramps_id', '?')})"
+                f"* Person: {name} ({p.get('gramps_id', '?')})"
             )
         for f in affected_families:
             lines.append(f"* Familie ({f.get('gramps_id', '?')})")
@@ -798,6 +809,7 @@ async def merge_citations_tool(client, arguments: Dict) -> List[TextContent]:
 
         settings = get_settings()
         tree_id = settings.gramps_tree_id
+        privacy = PrivacyFilter(client, tree_id)
 
         winners = await client.make_api_call(
             ApiCalls.GET_CITATIONS,
@@ -877,12 +889,9 @@ async def merge_citations_tool(client, arguments: Dict) -> List[TextContent]:
         for e in affected_events:
             lines.append(f"* Event: {e.get('type', '?')} ({e.get('gramps_id', '?')})")
         for p in affected_persons:
-            pn = p.get("primary_name", {})
-            given = pn.get("first_name", "")
-            sl = pn.get("surname_list", [])
-            surname = sl[0].get("surname", "") if sl else ""
+            name = await privacy.name(p)
             lines.append(
-                f"* Person: {given} {surname}".strip() + f" ({p.get('gramps_id', '?')})"
+                f"* Person: {name} ({p.get('gramps_id', '?')})"
             )
         for f in affected_families:
             lines.append(f"* Familie ({f.get('gramps_id', '?')})")
@@ -1063,6 +1072,7 @@ async def merge_families_tool(client, arguments: Dict) -> List[TextContent]:
 
         settings = get_settings()
         tree_id = settings.gramps_tree_id
+        privacy = PrivacyFilter(client, tree_id)
 
         winners = await client.make_api_call(
             ApiCalls.GET_FAMILIES,
@@ -1140,12 +1150,9 @@ async def merge_families_tool(client, arguments: Dict) -> List[TextContent]:
             "",
         ]
         for p in affected_as_parent + affected_as_child:
-            pn = p.get("primary_name", {})
-            given = pn.get("first_name", "")
-            sl = pn.get("surname_list", [])
-            surname = sl[0].get("surname", "") if sl else ""
+            name = await privacy.name(p)
             role = "Elternteil" if p in affected_as_parent else "Kind"
-            lines.append(f"* {given} {surname} ({p.get('gramps_id', '?')}) — {role}")
+            lines.append(f"* {name} ({p.get('gramps_id', '?')}) — {role}")
 
         if not dry_run:
             # Update winner: merge children, events, citations, notes, media
@@ -1215,6 +1222,7 @@ async def find_duplicate_events_tool(client, arguments: Dict) -> List[TextConten
 
         settings = get_settings()
         tree_id = settings.gramps_tree_id
+        privacy = PrivacyFilter(client, tree_id)
         max_results = arguments.get("max_results", 50)
         gramps_id_filter = arguments.get("gramps_id")
 
@@ -1230,12 +1238,6 @@ async def find_duplicate_events_tool(client, arguments: Dict) -> List[TextConten
         duplicates = []
         for person in all_persons:
             pid = person.get("gramps_id", "")
-            pn = person.get("primary_name", {})
-            given = pn.get("first_name", "")
-            sl = pn.get("surname_list", [])
-            surname = sl[0].get("surname", "") if sl else ""
-            name = f"{given} {surname}".strip()
-
             erefs = person.get("event_ref_list", [])
             events_data = []
             for ref in erefs:
@@ -1265,7 +1267,7 @@ async def find_duplicate_events_tool(client, arguments: Dict) -> List[TextConten
 
             for key, items in groups.items():
                 if len(items) > 1:
-                    duplicates.append((name, pid, items))
+                    duplicates.append((person, pid, items))
 
         total = sum(len(v) - 1 for _, _, v in duplicates)
         shown = duplicates[:max_results]
@@ -1274,9 +1276,11 @@ async def find_duplicate_events_tool(client, arguments: Dict) -> List[TextConten
             f"(Zeige {len(shown)} von {len(duplicates)})",
             "",
         ]
-        for name, pid, items in shown:
+        for person, pid, items in shown:
+            name = await privacy.name(person)
             etype = items[0][3]
-            date_str = items[0][2]
+            event = await privacy.event({"handle": items[0][1]})
+            date_str = LIVING if event.get("living") else items[0][2]
             eids = ", ".join(i[0] for i in items)
             lines.append(f"**{name} ({pid})** — {etype} {date_str}: {eids}")
 
