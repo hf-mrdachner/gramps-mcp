@@ -195,7 +195,9 @@ class PrivacyFilter:
             handle=handle,
             params={"extend": "backlinks", "backlinks": True},
         )
-        return data, data.get("extended", {}).get("backlinks", {})
+        # Reason: Gramps Web sends an empty dict if there are none. A missing key
+        # raises, and _private then hides the object.
+        return data, data["extended"]["backlinks"]
 
     async def _web_family_living(self, family: dict, check=any) -> bool:
         """Return True if any partner (or, with check=all, each one) is living."""
@@ -212,7 +214,8 @@ class PrivacyFilter:
         entries = [
             (kind, obj) for kind in ("person", "family") for obj in backlinks.get(kind, [])
         ]
-        for kind, obj in _event_owners(entries, handle, _is_birth(event)):
+        births = {handle} if _is_birth(event) else set()
+        for kind, obj in _event_owners(entries, handle, births):
             if kind == "person" and await self.living(obj):
                 return True
             if kind == "family" and await self._web_family_living(obj, check):

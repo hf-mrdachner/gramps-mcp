@@ -644,7 +644,9 @@ def _birth(handle, role, year):
     "births,year",
     [
         ([("Child", 1800)], 1800),
-        ([("Kind", 1800)], 1800),
+        # A custom role may mean midwife: no proof of the person's own age
+        ([("Hebamme", 1800)], None),
+        ([("Hebamme", 1800), ("Child", 1960)], 1960),
         ([("Hebamme", 1915), ("Primary", 1890)], 1890),
         ([("Father", 1800)], None),
     ],
@@ -661,3 +663,75 @@ def test_stale_birth_index_is_ignored():
     person = {"birth_ref_index": 0, "event_ref_list": [{"ref": "e", "role": "Primary"}]}
     assert privacy._extract_birth_year(person, events.get) is None
     assert privacy._is_living_local(person, events.get) is True
+
+
+def _local():
+    """LocalPrivacy on the database that the current test has prepared."""
+    from gramps_mcp.client import get_client
+
+    return privacy.LocalPrivacy(get_client()._db._conn)
+
+
+async def test_damaged_record_keeps_shared_note_of_living_person_hidden(leak_db):
+    """A source with the same note must not make the note visible."""
+    conn = sqlite3.connect(leak_db)
+    with conn:
+        _update(conn, "source", "h_so_civil", note_list=["h_no_jane"])
+        conn.execute("UPDATE person SET json_data='{broken' WHERE handle='h_pe_child'")
+    assert _local().note_private("h_no_jane") is True
+    _reset_client_singletons()
+    # The same if Jane's own record is the damaged one
+    with conn:
+        conn.execute(
+            "UPDATE person SET json_data=json_data || '}' WHERE handle='h_pe_jane'"
+        )
+    conn.close()
+    assert _local().note_private("h_no_jane") is True
+
+
+async def test_living_midwife_does_not_hide_a_birth(leak_db):
+    midwife = {**_eref("h_ev_birth_john"),
+               "role": {"_class": "EventRoleType", "value": 0, "string": "Hebamme"}}
+    conn = sqlite3.connect(leak_db)
+    with conn:
+        _update(conn, "person", "h_pe_jane",
+                event_ref_list=[_eref("h_ev_birth_jane"), midwife])
+    conn.close()
+    assert _local().event_private("h_ev_birth_john") is False
+    assert _local().event_private("h_ev_birth_jane") is True
+
+
+@pytest.mark.parametrize("content", ["null", "[]", "5", None])
+async def test_record_without_an_object_does_not_break_the_checks(leak_db, content):
+    conn = sqlite3.connect(leak_db)
+    with conn:
+        try:
+            conn.execute(
+                "UPDATE person SET json_data=? WHERE handle='h_pe_child'", (content,)
+            )
+        except sqlite3.IntegrityError:
+            pytest.skip("column does not allow NULL")
+    conn.close()
+    local = _local()
+    assert local.event_private("h_ev_death_john") is False
+    assert local.event_private("h_ev_birth_jane") is True
+    assert local.note_private("h_no_john") is False
+    assert local.family_living({"father_handle": "h_pe_child"}) is True
+
+
+@pytest.mark.parametrize("answer", [{}, {"extended": {}}, None, {"extended": None}])
+async def test_web_answer_without_backlinks_hides_event_and_note(monkeypatch, answer):
+    monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
+    client = _WebStub({ApiCalls.GET_EVENT: answer, ApiCalls.GET_NOTE: answer})
+    shown = privacy.PrivacyFilter(client, "t")
+    assert (await shown.event({"handle": "e", "place": "x"}))["place"] == ""
+    assert await shown.note_hidden("n") is True
+
+
+async def test_web_object_without_references_stays_visible(monkeypatch):
+    monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
+    answer = {"extended": {"backlinks": {}}}
+    client = _WebStub({ApiCalls.GET_EVENT: answer, ApiCalls.GET_NOTE: answer})
+    shown = privacy.PrivacyFilter(client, "t")
+    assert (await shown.event({"handle": "e", "place": "x"}))["place"] == "x"
+    assert await shown.note_hidden("n") is False
