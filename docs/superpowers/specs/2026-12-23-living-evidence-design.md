@@ -52,7 +52,9 @@ Details:
   from 1500 on (German or English, optionally a range); otherwise a record number
   or half a range could be taken for an early year. The later year counts. Words
   like "after", "from", "nach", "ab", "seit" add 50 years, as for structured
-  dates; decades ("1850s", "1850er") add 9. On the real tree 4,084 of 4,253
+  dates; decades ("1850s", "1850er") add 9, and "1800s" adds 99 because it can mean
+  the whole century. In a birth text that is not understood, a year less than 120
+  years ago still protects the person. On the real tree 4,084 of 4,253
   free-text dates are understood.
 - Unreadable persons stay living. Other unreadable records give no evidence. One
   of them could hide the recent ancestor needed for step 3; this is accepted.

@@ -23,6 +23,9 @@ from gramps_mcp._living import Evidence, _extract_birth_year, _latest_year
         ("seit 1850", 1900), ("from 1850", 1900), ("Nach 1850", 1900),
         ("1850er", 1859), ("1850s", 1859), ("1850's", 1859),
         ("in den 1850er Jahren", 1859), ("nach 1850er", 1909),
+        # May mean the whole century, not only its first decade
+        ("1800s", 1899), ("1800er", 1899), ("in den 1900er Jahren", 1999),
+        ("Ma\u0308rz 1850", 1850),  # umlaut as two characters
         ("unbekannt", None), ("18500", None), ("", None),
     ],
 )
@@ -39,6 +42,7 @@ def test_year_from_free_text(key, text, year):
         "zwischen 1900 und 30", "1370 AH", "1370", "nicht vor 1890",
         "not before 1890", "frühestens 1890", "1890 oder später", "1890+", ">1890",
         "nach1890", "1890?", "Nr. 1890", "1890 12",
+        "between 1850", "zwischen 1890", "1890-19-30", "1890-12-32", "1890-00-10",
     ],
 )
 def test_free_text_that_is_not_clearly_a_date_is_no_evidence(text):
@@ -253,3 +257,56 @@ def test_recorded_birth_stops_evidence_from_above():
     }
     families = [("g", None, ["p"], []), ("p", None, ["c"], [])]
     assert _cleared(persons, families) == set()
+
+
+def _birth_person(*dates):
+    """Return a person with one own birth event per date, and an event lookup."""
+    events = {f"e{i}": {"type": "Birth", "date": d} for i, d in enumerate(dates)}
+    refs = [{"ref": handle, "role": "Primary"} for handle in events]
+    return {"handle": "p", "event_ref_list": refs}, events
+
+
+OLD_BIRTH = {"dateval": [0, 0, 1850, False]}
+
+
+@pytest.mark.parametrize("key", ["text", "string"])
+@pytest.mark.parametrize("text", ["1950?", "15.3.1950 (Urkunde)", "1850, Quelle 1950"])
+@pytest.mark.parametrize("old_first", [True, False])
+def test_recent_year_in_unclear_birth_text_protects(key, text, old_first):
+    """Unclear texts must not clear anybody, but they may protect."""
+    dates = [OLD_BIRTH, {key: text}] if old_first else [{key: text}, OLD_BIRTH]
+    person, events = _birth_person(*dates)
+    assert _extract_birth_year(person, events.get) == 1950
+
+
+def test_old_year_in_unclear_birth_text_is_not_used():
+    person, events = _birth_person({"text": "12.3.52 (Nr. 1834)"})
+    assert _extract_birth_year(person, events.get) is None
+
+
+def test_unclear_recent_birth_text_protects_from_relatives():
+    """The person against a wrong child, and the descendants as well."""
+    evidence = Evidence()
+    person, events = _birth_person({"text": "1950 (Urkunde)"})
+    evidence.add("person", person)
+    for handle, event in events.items():
+        evidence.add("event", {"handle": handle, **event})
+    for handle, event_type in (("c", "Birth"), ("d", "Occupation")):
+        evidence.add("event", {"handle": f"{handle}0", "type": event_type,
+                               "date": {"dateval": [0, 0, 1800, False]}})
+        evidence.add("person", {"handle": handle, "event_ref_list": [
+            {"ref": f"{handle}0", "role": "Primary"}]})
+    evidence.add("family", {"handle": "f", "father_handle": "p", "child_ref_list": [
+        {"ref": "c"}, {"ref": "d"}]})
+    assert evidence.cleared(2026) == set()
+
+
+def test_mother_born_in_a_vague_century_clears_no_child():
+    evidence = Evidence()
+    evidence.add("event", {"handle": "e", "type": "Birth", "date": {"text": "1800s"}})
+    evidence.add("person", {"handle": "m", "event_ref_list": [
+        {"ref": "e", "role": "Primary"}]})
+    evidence.add("person", {"handle": "c"})
+    evidence.add("family", {"handle": "f", "mother_handle": "m", "child_ref_list": [
+        {"ref": "c"}]})
+    assert evidence.cleared(2026) == set()

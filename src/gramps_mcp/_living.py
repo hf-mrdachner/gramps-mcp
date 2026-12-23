@@ -7,6 +7,7 @@ the SQLite and XML backends.
 
 import datetime
 import re
+import unicodedata
 from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 # Persons born at least this many years ago count as deceased.
@@ -112,7 +113,7 @@ _MONTH = (
 _YEAR = r"((?:1[5-9]|20)\d\d)(ern?(?: jahren?)?|'?s)?"
 _TEXT_DATE = (
     rf"(?:(?:\d\d?\.? )?{_MONTH} |{_MONTH} \d\d?,? |\d\d?\. ?\d\d?\. ?)?{_YEAR}"
-    r"(?:-\d\d-\d\d)?"
+    r"(?:-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01]))?"
 )
 _TEXT_PREFIX = (
     r"(?:(ab|after|from|nach|seit|since) |(?:about|abt\.?|bef\.?|before|between|bis"
@@ -122,20 +123,33 @@ _TEXT_PATTERN = re.compile(
     rf"{_TEXT_PREFIX}{_TEXT_DATE}(?: ?(?:-|–|/|und|and|bis|to) ?{_TEXT_DATE})?",
     re.IGNORECASE,
 )
+_RANGE_WORDS = ("between", "zwischen")
+_ANY_YEAR = re.compile(r"(?<!\d)(?:1[5-9]|20)\d\d(?!\d)")
 _WESTERN_CALENDARS = (0, 1, 6)
+
+
+def _year_with_suffix(year: str, suffix: Optional[str]) -> int:
+    """Return the last year of a decade such as 1850s, or the year itself."""
+    if not suffix:
+        return int(year)
+    # Reason: 1800s usually means the century, not only 1800 to 1809.
+    return int(year) + (99 if year.endswith("00") else 9)
 
 
 def _latest_text_year(text: str) -> Optional[int]:
     """Return the latest year of a free-text date, None if not fully understood."""
-    match = _TEXT_PATTERN.fullmatch(" ".join(text.split()))
+    text = " ".join(unicodedata.normalize("NFC", text).split())
+    match = _TEXT_PATTERN.fullmatch(text)
     if not match:
         return None
     open_ended, *found = match.groups()
     years = [
-        int(year) + (9 if decade else 0)
-        for year, decade in zip(found[::2], found[1::2])
+        _year_with_suffix(year, suffix)
+        for year, suffix in zip(found[::2], found[1::2])
         if year
     ]
+    if len(years) < 2 and text.lower().startswith(_RANGE_WORDS):
+        return None  # the end of the range is missing
     return max(years) + (_OPEN_ENDED_YEARS if open_ended else 0)
 
 
@@ -158,6 +172,23 @@ def _latest_year(date: dict) -> Optional[int]:
         return None
     extra = _OPEN_ENDED_YEARS if date.get("modifier") in _OPEN_ENDED else 0
     return convert(max(years)) + extra
+
+
+def _birth_year(event: dict) -> Optional[int]:
+    """
+    Return the latest year of a birth event, or None if unknown.
+
+    Reason: a free text that is not fully understood must not make a person
+    historical, but a recent year in it still protects them.
+    """
+    date = event.get("date") or {}
+    year = _latest_year(date)
+    if year is None:
+        text = date.get("text") or date.get("string") or ""
+        latest = max(map(int, _ANY_YEAR.findall(text)), default=0)
+        if latest > datetime.date.today().year - MAX_AGE:
+            return latest
+    return year
 
 
 def _extract_birth_year(
@@ -183,7 +214,7 @@ def _extract_birth_year(
             person_data, get_event, _BIRTH_TYPES, _CHILD_ROLES.__contains__
         )
         # Reason: with several birth events the latest keeps the person protected.
-        years = [_latest_year(birth.get("date") or {}) for birth in births]
+        years = [_birth_year(birth) for birth in births]
         return max((year for year in years if year is not None), default=None)
     birth_ref_index = person_data.get("birth_ref_index", -1)
     if birth_ref_index < 0:
@@ -191,7 +222,7 @@ def _extract_birth_year(
     events = person_data.get("extended", {}).get("events", [])
     if birth_ref_index >= len(events):
         return None
-    return _latest_year(events[birth_ref_index].get("date") or {})
+    return _birth_year(events[birth_ref_index])
 
 
 def _is_living_local(person_data: dict, get_event: Optional[Callable] = None) -> bool:
