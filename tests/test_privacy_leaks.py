@@ -22,7 +22,7 @@ from gramps_mcp.tools.delete import delete_object_tool
 from gramps_mcp.tools.wikitree_export import prepare_biography_tool
 
 from .conftest import _reset_client_singletons
-from .conftest_sqlite import _eref, _name, write_fixture_db
+from .conftest_sqlite import _cref, _eref, _name, write_fixture_db
 
 SECRETS = [
     "Jane", "Doe", "James", "Geheim", "1952", "1975", "Apr", "April",
@@ -735,3 +735,76 @@ async def test_web_object_without_references_stays_visible(monkeypatch):
     shown = privacy.PrivacyFilter(client, "t")
     assert (await shown.event({"handle": "e", "place": "x"}))["place"] == "x"
     assert await shown.note_hidden("n") is False
+
+
+# ---------------------------------------------------------------------------
+# Living status from family evidence (issue #59, part 2)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def undated_father(leak_db):
+    """Otto (I0030) has no events; his child Opa Uralt was born in 1800."""
+    conn = sqlite3.connect(leak_db)
+    with conn:
+        _clone(conn, "person", "h_pe_old", "h_pe_undated", "I0030",
+               primary_name=_name("Otto", "Undatiert"), event_ref_list=[],
+               birth_ref_index=-1, family_list=["h_fa_undated"],
+               parent_family_list=[])
+        _clone(conn, "family", "h_fa_old", "h_fa_undated", "F0030",
+               father_handle="h_pe_undated", child_ref_list=[_cref("h_pe_old")])
+        _update(conn, "person", "h_pe_old", parent_family_list=["h_fa_undated"])
+    conn.close()
+    return leak_db
+
+
+async def test_relative_evidence_clears_a_person(undated_father):
+    text = (await details.get_family_tool({"gramps_id": "F0030"}))[0].text
+    assert "Otto Undatiert" in text
+
+
+async def test_reports_agree_with_get_person(undated_father):
+    """The reports used to run a living check of their own."""
+    down = await analysis.get_descendants_tool({"gramps_id": "I0030"})
+    up = await analysis.get_ancestors_tool({"gramps_id": "I0020"})
+    assert "Otto Undatiert" in down[0].text
+    assert "Otto Undatiert" in up[0].text
+
+
+async def test_status_follows_a_write(undated_father):
+    local = _local()
+    otto = {"handle": "h_pe_undated", "event_ref_list": []}
+    assert local.person_living(otto) is False
+    other = sqlite3.connect(undated_father)
+    with other:
+        _update(other, "family", "h_fa_undated", child_ref_list=[])
+    other.close()
+    assert local.person_living(otto) is True
+
+
+async def test_person_missing_from_the_index_stays_living(leak_db):
+    assert _local().person_living({"handle": "gone"}) is True
+
+
+def test_xml_index_is_built_once(gpkg_path):
+    """is_living asks for a new LocalPrivacy per person."""
+    from gramps_mcp.direct_client import GrampsDirectClient
+
+    client = GrampsDirectClient(gpkg_path)
+    index = privacy._local_privacy(client)._index()
+    assert privacy._local_privacy(client)._index() is index
+    assert client._db.privacy()._index() is index
+
+
+def test_xml_evidence_clears_a_person():
+    from gramps_mcp._gramps_db import GrampsXmlDB
+
+    person = {
+        "handle": "p", "birth_ref_index": -1, "death_ref_index": -1,
+        "event_ref_list": [{"ref": "e", "role": "Primary"}],
+    }
+    event = {
+        "handle": "e", "type": "Occupation", "date": {"dateval": [0, 0, 1800, False]},
+    }
+    db = GrampsXmlDB("test", {"p": person}, {}, {"e": event}, {}, {}, {}, {}, {}, {})
+    assert db.privacy().person_living(person) is False

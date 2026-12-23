@@ -137,10 +137,20 @@ The HTTP server will be available at `http://localhost:8000/mcp`, while stdio ru
 ### Privacy Mode (living persons)
 
 Set `GRAMPS_PRIVACY_MODE=true` to keep data of living persons away from the AI
-provider. A person counts as living when there is no death event and the birth
-was less than 120 years ago or has no known year (Gramps Web uses its own
-estimate). For birth ranges the latest year counts, and "after" dates count as up
-to 50 years later, as in Gramps.
+provider. With a local database, these rules decide who counts as living, in this
+order (Gramps Web uses its own estimate):
+
+1. A death, burial or cremation event: deceased.
+2. A recorded birth year: living if it is less than 120 years ago.
+3. An ancestor born less than 120 years ago: living.
+4. Otherwise the latest possible birth year is estimated. The person is deceased if
+   their own events or marriages put it at least 120 years ago, or if their
+   children or parents put it at least 140 years ago.
+5. No evidence at all: living.
+
+Years in free-text dates such as "12 Dez 1850" are used too, if the whole text is
+understood as a date. For date ranges and several birth events the latest year
+counts, and "after" dates count as up to 50 years later, as in Gramps.
 
 All tools then show `[Living]` instead of the name, and hide dates and places of
 that person's events. Family events such as a marriage show only

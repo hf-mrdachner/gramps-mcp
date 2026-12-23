@@ -386,7 +386,8 @@ def privacy_instructions() -> str:
         )
     return (
         "Privacy mode: ON (GRAMPS_PRIVACY_MODE). Living = no death event and "
-        "birth < 120 years ago, or no birth year (Gramps Web decides itself). "
+        "birth < 120 years ago; without a birth year, no evidence from events or "
+        "relatives that the person is historical (Gramps Web decides itself). "
         "All tools show living persons as [Living]; their events have no date or "
         "place. Events of a couple with one living and one deceased partner show "
         "only the year, which does not mean the exact date is unknown. [Living] means "
