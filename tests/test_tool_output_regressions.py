@@ -130,7 +130,7 @@ class TestGetTypeErrors:
 
         result = await get_type_tool(arguments)
 
-        assert "family with gramps_id 'F9999' not found" in result[0].text
+        assert "family 'F9999' not found" in result[0].text
 
     async def test_brackets_in_a_name_are_not_taken_for_the_handle(self):
         """Genealogy placeholders like ``[Unknown]`` can appear in names."""

@@ -151,8 +151,18 @@ partner is deceased. Gramps IDs, handles, gender and family links stay visible.
 
 Notes attached only to living persons are hidden as well. Other free text (media
 titles, citation pages, source titles, notes shared with deceased persons) is
-**not** filtered. Searches also run on the original data, so searching for a
-hidden date or place can still find the matching record.
+**not** filtered.
+
+`find_type` and `find_anything` leave out living persons, their events and their
+notes, because a hit would confirm the value that was searched for. Living persons
+can therefore not be found by name, but `get_type` still opens them by Gramps ID or
+handle. If something was left out, the answer says that matching records exist,
+without an ID, type or number, so that nobody creates a duplicate.
+
+This notice still confirms that a match exists. A search that combines a known
+Gramps ID with a guessed name or date can therefore confirm the guess. Other
+records, such as families, places and citations, are always returned, so on Gramps
+Web a query that follows links from them to a person can do the same.
 
 DNA matches are pseudonymous on purpose: only the name of a living match is
 replaced, while Gramps ID, shared cM, relationship and segments stay visible,

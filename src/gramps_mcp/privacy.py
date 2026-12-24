@@ -40,6 +40,11 @@ def _local_privacy(client) -> Optional[LocalPrivacy]:
     return None
 
 
+def has_local_data(client) -> bool:
+    """Return True if the client reads a local database, not Gramps Web."""
+    return _local_privacy(client) is not None
+
+
 async def is_living(person_data: dict, client, tree_id: str) -> bool:
     """
     Determine whether a person should be treated as living.
@@ -258,6 +263,20 @@ class PrivacyFilter:
         """Return True if a note's text belongs to living persons only."""
         return await self._private("note", handle)
 
+    async def withheld(self, kind: str, obj: dict) -> bool:
+        """
+        Return True if a search must not return this object.
+
+        Args:
+            kind (str): Object type; only persons, events and notes are private.
+            obj (dict): The object that was found.
+        """
+        if kind == "person":
+            return await self.living(obj)
+        if kind in ("event", "note"):
+            return await self._private(kind, obj.get("handle", ""))
+        return False
+
     async def event(self, event: dict) -> dict:
         """
         Return the event for display, without date/place if it is private.
@@ -395,6 +414,9 @@ def privacy_instructions() -> str:
         "handle, gender and family links stay visible.\n"
         f"NOT redacted: {_UNFILTERED_OUTPUT}. Do not repeat personal details of "
         "living persons found there. DNA matches are pseudonymous by design: "
-        "only the name is hidden, match data stays visible. Searches run on the "
-        "original data: never search for hidden dates or places to find them out."
+        "only the name is hidden, match data stays visible.\n"
+        "find_type and find_anything leave out living persons, their events and "
+        "notes, and say so if there were any. That means the record exists: do not "
+        "create it again, ask the user for its Gramps ID. Never use searches to "
+        "find out or confirm hidden data."
     )

@@ -33,7 +33,7 @@ SECRETS = [
 # cases may show the year, and nothing else.
 YEAR_SHOWN = {
     "get_person_deceased", "get_family", "get_event_family", "find_family",
-    "find_event_family", "biography_spouse",
+    "biography_spouse",
 }
 
 
