@@ -64,7 +64,7 @@ def append_to_list(obj: dict, field: str, item: Union[dict, str]) -> None:
     obj[field].append(item)
 
 
-def _type_key(value: Any) -> Any:
+def type_key(value: Any) -> Any:
     """
     Return what identifies a Gramps type such as a role or attribute type.
 
@@ -84,7 +84,7 @@ def _type_key(value: Any) -> Any:
 
 def _role_key(ref: dict) -> Any:
     """Return the role of an event reference, or None if it is not known."""
-    key = _type_key(ref.get("role"))
+    key = type_key(ref.get("role"))
     if key is None:
         # Reason: Gramps creates references with the role Primary.
         return _ROLE_PRIMARY
@@ -137,8 +137,8 @@ def _merge_attributes(kept: dict, other: dict) -> List[str]:
     added = 0
     own = list(get_list(kept, "attribute_list"))
     for attribute in get_list(other, "attribute_list"):
-        key = (_type_key(attribute.get("type")), attribute.get("value"))
-        same = [a for a in own if (_type_key(a.get("type")), a.get("value")) == key]
+        key = (type_key(attribute.get("type")), attribute.get("value"))
+        same = [a for a in own if (type_key(a.get("type")), a.get("value")) == key]
         if same:
             details = combine_details(same[0], attribute)
             changes += [f"attribute_list: {d}" for d in details]
@@ -180,7 +180,7 @@ def combine_details(kept: dict, other: dict) -> List[str]:
     return changes
 
 
-def _reference_values(obj: dict, field: str) -> List[Any]:
+def reference_values(obj: dict, field: str) -> List[Any]:
     """
     Return the distinguishing value of each entry of a reference list.
 
@@ -204,7 +204,7 @@ def _reference_values(obj: dict, field: str) -> List[Any]:
 
 
 def merge_references(
-    kept: dict, other: dict, field: str, skip: frozenset = frozenset()
+    kept: dict, other: dict, field: str
 ) -> Tuple[List[str], Dict[int, int]]:
     """
     Merge the references of one object into the same list of another.
@@ -213,11 +213,10 @@ def merge_references(
         kept: Gramps JSON dict, modified in place.
         other: Gramps JSON dict whose references are added; not modified.
         field: One of REFERENCE_FIELDS.
-        skip: Handles to leave out unless kept references them, too.
 
     Returns:
         Tuple of the descriptions of all changes, and the position in the merged
-        list of each entry of the other list that was not left out.
+        list of each entry of the other list.
     """
     key, get_value = _DISTINCTIONS[field]
     added = 0
@@ -225,15 +224,13 @@ def merge_references(
     positions: Dict[int, int] = {}
     # Reason: as in Gramps, entries are only merged into those kept already
     # had, so that two references of the other object stay two.
-    values = _reference_values(kept, field)
-    other_values = _reference_values(other, field)
+    values = reference_values(kept, field)
+    other_values = reference_values(other, field)
 
     for idx, ref in enumerate(get_list(other, field)):
         handle, value = ref["ref"], other_values[idx]
         refs = get_list(kept, field)
         same = [i for i in range(len(values)) if refs[i]["ref"] == handle]
-        if not same and handle in skip:
-            continue
         match = next((i for i in same if values[i] == value), None)
         if match is None:
             match = next((i for i in same if None in (values[i], value)), None)

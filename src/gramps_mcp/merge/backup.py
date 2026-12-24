@@ -27,7 +27,7 @@ import stat
 import time
 import uuid
 from contextlib import suppress
-from typing import List
+from typing import List, Sequence
 
 
 class MergeBackupError(Exception):
@@ -89,6 +89,7 @@ def save_backup(
     winner_handle: str,
     winner_id: str,
     loser_id: str,
+    events: Sequence[dict] = (),
 ) -> dict:
     """
     Append one merge record to the sidecar backup file.
@@ -102,6 +103,7 @@ def save_backup(
         winner_handle: DB handle of the surviving winner.
         winner_id: Gramps ID of the winner.
         loser_id: Gramps ID of the loser.
+        events: Full Gramps JSON of the events the merge deletes.
 
     Returns:
         The stored record, for remove_backup().
@@ -128,6 +130,7 @@ def save_backup(
         "winner_handle": winner_handle,
         "loser_handle": loser_handle,
         "loser_json": loser_json,
+        "events": list(events),
     }
     try:
         _write_records(backup_file, records + [record])

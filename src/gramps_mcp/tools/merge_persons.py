@@ -147,9 +147,10 @@ async def merge_persons_tool(arguments: Dict) -> List[TextContent]:
 
     Combines event references, citations, notes, family links and other
     data from the loser into the winner.  Duplicate events (same type,
-    date and place) are merged rather than duplicated — their citations
-    are combined.  A backup is saved so the merge can be undone with
-    split_person.
+    date and place) are merged rather than duplicated — their details are
+    combined.  Both events are kept if they contradict each other or if
+    something else still refers to the loser's event.  A backup is saved so
+    the merge can be undone with split_person.
 
     Set dry_run=True (default) to preview changes without writing.
 
@@ -205,7 +206,8 @@ async def merge_persons_tool(arguments: Dict) -> List[TextContent]:
 
 async def split_person_tool(arguments: Dict) -> List[TextContent]:
     """
-    Undo a previous merge by recreating the absorbed person records.
+    Undo a previous merge by recreating the absorbed person records and the
+    events that were deleted as duplicates.
 
     Reads the merge backup file written by merge_persons.  The winner
     person is NOT modified automatically — review and clean up its merged

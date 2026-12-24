@@ -15,11 +15,11 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 """
-Outgoing rows of a person in the Gramps reference table.
+Outgoing rows of persons and events in the Gramps reference table.
 
 Gramps finds backlinks through this table and rewrites the rows of an object
-from its content whenever it saves the object. This module does the same for a
-person stored as JSON.
+from its content whenever it saves the object. This module does the same for
+persons and events stored as JSON.
 """
 
 import sqlite3
@@ -47,6 +47,11 @@ _CHILD_LISTS: Dict[str, Dict[str, str]] = {
     "person_ref_list": {"ref": "Person"},
     "lds_ord_list": {"place": "Place", "famc": "Family"},
 }
+_EVENT_HANDLE_LISTS: Dict[str, str] = {**_HANDLE_LISTS, "tag_list": "Tag"}
+_EVENT_CHILD_LISTS: Dict[str, Dict[str, str]] = {
+    "attribute_list": {},
+    "media_list": {"ref": "Media"},
+}
 # Lists whose entries have attributes of their own
 _LISTS_WITH_ATTRIBUTES = ("event_ref_list", "media_list")
 
@@ -71,21 +76,24 @@ def _listed_handles(obj: dict, fields: Dict[str, str]) -> Set[Tuple[str, str]]:
     }
 
 
-def person_references(person: dict) -> Set[Tuple[str, str]]:
+def _child_references(
+    obj: dict, child_lists: Dict[str, Dict[str, str]]
+) -> Set[Tuple[str, str]]:
     """
-    Return everything a person refers to, directly or in embedded objects.
+    Return everything the embedded objects of an object refer to.
 
     Args:
-        person: Gramps person JSON dict.
+        obj: Gramps JSON dict.
+        child_lists: Name of each list of embedded objects, and the single
+            handles stored on each of its entries.
 
     Returns:
-        Set of (class name, handle) tuples, like the result of
-        Person.get_referenced_handles_recursively() in Gramps.
+        Set of (class name, handle) tuples.
     """
-    references = _listed_handles(person, _PERSON_HANDLE_LISTS)
-    children: List[dict] = [person.get("primary_name") or {}]
-    for field, single_handles in _CHILD_LISTS.items():
-        for entry in person.get(field) or []:
+    references: Set[Tuple[str, str]] = set()
+    children: List[dict] = []
+    for field, single_handles in child_lists.items():
+        for entry in obj.get(field) or []:
             children.append(entry)
             references.update(
                 (ref_class, entry[key])
@@ -99,25 +107,81 @@ def person_references(person: dict) -> Set[Tuple[str, str]]:
     return references
 
 
+def person_references(person: dict) -> Set[Tuple[str, str]]:
+    """
+    Return everything a person refers to, directly or in embedded objects.
+
+    Args:
+        person: Gramps person JSON dict.
+
+    Returns:
+        Set of (class name, handle) tuples, like the result of
+        Person.get_referenced_handles_recursively() in Gramps.
+    """
+    return (
+        _listed_handles(person, _PERSON_HANDLE_LISTS)
+        | _listed_handles(person.get("primary_name") or {}, _HANDLE_LISTS)
+        | _child_references(person, _CHILD_LISTS)
+    )
+
+
+def event_references(event: dict) -> Set[Tuple[str, str]]:
+    """
+    Return everything an event refers to, directly or in embedded objects.
+
+    Args:
+        event: Gramps event JSON dict.
+
+    Returns:
+        Set of (class name, handle) tuples, like the result of
+        Event.get_referenced_handles_recursively() in Gramps.
+    """
+    place = {("Place", event["place"])} if event.get("place") else set()
+    return (
+        place
+        | _listed_handles(event, _EVENT_HANDLE_LISTS)
+        | _child_references(event, _EVENT_CHILD_LISTS)
+    )
+
+
+def rebuild_references(
+    conn: sqlite3.Connection,
+    obj_class: str,
+    handle: str,
+    references: Set[Tuple[str, str]],
+) -> None:
+    """
+    Replace the outgoing reference rows of an object.
+
+    Rows of other objects that point to this one are not touched.
+
+    Args:
+        conn: SQLite connection (transaction managed by caller).
+        obj_class: Gramps class of the object, e.g. "Person".
+        handle: DB handle of the object.
+        references: Everything the object refers to, from person_references()
+            or event_references().
+    """
+    conn.execute("DELETE FROM reference WHERE obj_handle=?", (handle,))
+    conn.executemany(
+        "INSERT INTO reference (obj_handle, obj_class, ref_handle, ref_class) "
+        "VALUES (?, ?, ?, ?)",
+        [
+            (handle, obj_class, ref_handle, ref_class)
+            for ref_class, ref_handle in sorted(references)
+        ],
+    )
+
+
 def rebuild_person_references(
     conn: sqlite3.Connection, handle: str, person: dict
 ) -> None:
     """
     Replace the outgoing reference rows of a person by those its JSON justifies.
 
-    Rows of other objects that point to the person are not touched.
-
     Args:
         conn: SQLite connection (transaction managed by caller).
         handle: DB handle of the person.
         person: Gramps person JSON dict.
     """
-    conn.execute("DELETE FROM reference WHERE obj_handle=?", (handle,))
-    conn.executemany(
-        "INSERT INTO reference (obj_handle, obj_class, ref_handle, ref_class) "
-        "VALUES (?, 'Person', ?, ?)",
-        [
-            (handle, ref_handle, ref_class)
-            for ref_class, ref_handle in sorted(person_references(person))
-        ],
-    )
+    rebuild_references(conn, "Person", handle, person_references(person))

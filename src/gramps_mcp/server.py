@@ -718,7 +718,8 @@ TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
         "description": (
             "Merge a duplicate person (loser) into another (winner). "
             "Combines events, citations, notes and family links. "
-            "Duplicate events (same type, date, place) are deduplicated. "
+            "Duplicate events (same type, date, place) are combined, or both kept "
+            "if they contradict each other. "
             "Set dry_run=False to apply; a backup is saved for undo. "
             "SQLite backend only."
         ),
@@ -727,7 +728,8 @@ TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
     },
     "split_person": {
         "description": (
-            "Undo a previous merge_persons call by recreating the absorbed person. "
+            "Undo a previous merge_persons call by recreating the absorbed person "
+            "and the events deleted as duplicates. "
             "Reads the merge backup file. The winner record is not modified "
             "automatically. SQLite backend only."
         ),
