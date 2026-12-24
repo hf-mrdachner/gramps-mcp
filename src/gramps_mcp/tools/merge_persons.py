@@ -29,6 +29,7 @@ from typing import Dict, List
 from mcp.types import TextContent
 
 from ..client import GrampsAPIError, get_client
+from ..merge.backup import MergeBackupError
 from ..merge.detect import find_duplicate_persons
 from ..merge.operations import SelfMergeError
 from ..merge.operations import merge_persons as _merge_persons
@@ -196,7 +197,7 @@ async def merge_persons_tool(arguments: Dict) -> List[TextContent]:
             )
         return [TextContent(type="text", text="\n".join(lines))]
 
-    except (GrampsAPIError, SelfMergeError) as e:
+    except (GrampsAPIError, MergeBackupError, SelfMergeError) as e:
         return [TextContent(type="text", text=f"Error: {e}")]
     finally:
         pass  # SQLite singleton — do not close
