@@ -32,6 +32,13 @@ from typing import Dict, List, Optional, Set, Tuple, Union
 
 from ..privacy import LocalPrivacy
 from .backup import load_backups, remove_backup, save_backup
+from .details import (
+    REFERENCE_FIELDS,
+    append_to_list,
+    get_list,
+    merge_event_indices,
+    merge_references,
+)
 from .names import name_is_covered
 from .references import rebuild_person_references
 
@@ -43,36 +50,6 @@ class SelfMergeError(ValueError):
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-def _get_list(obj: dict, field: str) -> list:
-    """
-    Return a list field of a Gramps object, treating null like an empty list.
-
-    Args:
-        obj: Gramps JSON dict.
-        field: Name of the list field.
-
-    Returns:
-        The stored list, or a new empty list if the field is missing or null.
-    """
-    # Reason: the default of dict.get() applies only to a missing key, not to
-    # a key whose value is null.
-    return obj.get(field) or []
-
-
-def _append_to_list(obj: dict, field: str, item: Union[dict, str]) -> None:
-    """
-    Append an item to a list field, creating the list if it is missing or null.
-
-    Args:
-        obj: Gramps JSON dict, modified in place.
-        field: Name of the list field.
-        item: Entry to append.
-    """
-    if obj.get(field) is None:
-        obj[field] = []
-    obj[field].append(item)
-
 
 def _primary_surname(primary_name: dict) -> str:
     """
@@ -161,14 +138,14 @@ def _find_duplicate_events(
     events_to_replace: Dict[str, str] = {}
 
     winner_events: Dict[str, dict] = {}
-    for eref in _get_list(wp, "event_ref_list"):
+    for eref in get_list(wp, "event_ref_list"):
         row = conn.execute(
             "SELECT json_data FROM event WHERE handle=?", (eref["ref"],)
         ).fetchone()
         if row is not None:
             winner_events[eref["ref"]] = json.loads(row["json_data"])
 
-    for eref in _get_list(lp, "event_ref_list"):
+    for eref in get_list(lp, "event_ref_list"):
         lh = eref["ref"]
         lrow = conn.execute(
             "SELECT json_data FROM event WHERE handle=?", (lh,)
@@ -186,10 +163,10 @@ def _find_duplicate_events(
                 # but do NOT delete the event (winner still needs it).
                 break
             merged = deepcopy(wev)
-            w_cits: set = set(_get_list(merged, "citation_list"))
-            for c in _get_list(lev, "citation_list"):
+            w_cits: set = set(get_list(merged, "citation_list"))
+            for c in get_list(lev, "citation_list"):
                 if c not in w_cits:
-                    _append_to_list(merged, "citation_list", c)
+                    append_to_list(merged, "citation_list", c)
                     w_cits.add(c)
             if merged != wev:
                 event_updates[wh] = merged
@@ -205,16 +182,14 @@ def _item_key(item: Union[dict, str]) -> str:
     Return the key that identifies a list entry when merging two persons.
 
     Args:
-        item: Plain handle, reference object with a "ref" handle, or embedded
-            object without one (URL, attribute, address, LDS ordinance).
+        item: Plain handle or embedded object (URL, attribute, address, LDS
+            ordinance).
 
     Returns:
         The handle, or the canonical JSON of an embedded object.
     """
     if not isinstance(item, dict):
         return item
-    if "ref" in item:
-        return item["ref"]
     # Reason: embedded objects have no identity of their own, so only entries
     # that are equal in every property count as duplicates.
     return json.dumps(item, sort_keys=True)
@@ -286,25 +261,31 @@ def merge_persons(
                 type_labels.append(ev.get("type", {}).get("string", "?") or "?")
         changes.append(f"dedupliziert {len(events_to_delete)} Event(s): {', '.join(type_labels)}")
 
-    # Single merge function handles references, embedded objects and plain handles
+    # Handles embedded objects and plain handles; see merge_references for the rest
     def _merge_field(f: str) -> None:
-        w_keys = {_item_key(x) for x in _get_list(wp, f)}
+        w_keys = {_item_key(x) for x in get_list(wp, f)}
         added = []
-        for item in _get_list(lp, f):
+        for item in get_list(lp, f):
             key = _item_key(item)
             if key not in w_keys:
-                if f == "event_ref_list" and key in events_to_skip:
-                    continue
-                _append_to_list(wp, f, item)
+                append_to_list(wp, f, item)
                 w_keys.add(key)
                 added.append(key)
         if added:
             changes.append(f"+{len(added)} {f}")
 
+    event_positions: Dict[int, int] = {}
     for f in ("event_ref_list", "citation_list", "note_list", "media_list",
               "attribute_list", "address_list", "urls", "lds_ord_list",
               "person_ref_list", "tag_list", "family_list", "parent_family_list"):
-        _merge_field(f)
+        if f not in REFERENCE_FIELDS:
+            _merge_field(f)
+            continue
+        skip = events_to_skip if f == "event_ref_list" else set()
+        ref_changes, positions = merge_references(wp, lp, f, frozenset(skip))
+        changes.extend(ref_changes)
+        if f == "event_ref_list":
+            event_positions = positions
 
     loser_name = lp["primary_name"]
     winner_name = wp["primary_name"]
@@ -316,37 +297,15 @@ def merge_persons(
     # Reason: the winner may already have the name, e.g. from an earlier merge
     # that was undone with split_person, which leaves the winner unchanged.
     already_stored = any(
-        name_is_covered(loser_name, n) for n in _get_list(wp, "alternate_names")
+        name_is_covered(loser_name, n) for n in get_list(wp, "alternate_names")
     )
     if names_differ and not already_stored:
         alt = deepcopy(loser_name)
         alt["type"] = {"_class": "NameType", "value": 2, "string": ""}
-        _append_to_list(wp, "alternate_names", alt)
+        append_to_list(wp, "alternate_names", alt)
         changes.append("added alternate name")
 
-    # Adopt loser's birth/death ref indices, finding the new position in the
-    # merged event_ref_list rather than copying the raw loser index verbatim.
-    def _adopt_event_ref_index(field: str, label: str) -> None:
-        if wp[field] != -1 or lp[field] == -1:
-            return
-        loser_erefs = _get_list(lp, "event_ref_list")
-        idx = lp[field]
-        if not (0 <= idx < len(loser_erefs)):
-            return
-        event_h = loser_erefs[idx]["ref"]
-        if event_h in events_to_delete:
-            return
-        new_idx = next(
-            (i for i, e in enumerate(_get_list(wp, "event_ref_list"))
-             if e["ref"] == event_h),
-            -1,
-        )
-        if new_idx >= 0:
-            wp[field] = new_idx
-            changes.append(f"adopted {label}")
-
-    _adopt_event_ref_index("birth_ref_index", "birth_ref_index")
-    _adopt_event_ref_index("death_ref_index", "death_ref_index")
+    changes.extend(merge_event_indices(wp, lp, event_positions))
 
     wp["change"] = int(time.time())
 
@@ -354,7 +313,7 @@ def merge_persons(
         return changes
 
     loser_family_handles = set(
-        _get_list(lp, "family_list") + _get_list(lp, "parent_family_list")
+        get_list(lp, "family_list") + get_list(lp, "parent_family_list")
     )
     backup_record: Optional[dict] = None
     try:
@@ -433,7 +392,7 @@ def _commit_merge(
             if fam.get("mother_handle") == loser_handle:
                 fam["mother_handle"] = winner_handle
                 changed = True
-            child_refs = _get_list(fam, "child_ref_list")
+            child_refs = get_list(fam, "child_ref_list")
             for c in child_refs:
                 if c["ref"] == loser_handle:
                     c["ref"] = winner_handle
@@ -453,9 +412,9 @@ def _commit_merge(
                         continue
                     kept = kept_by_ref[ref]
                     for field in ("citation_list", "note_list"):
-                        for item in _get_list(c, field):
-                            if item not in _get_list(kept, field):
-                                _append_to_list(kept, field, item)
+                        for item in get_list(c, field):
+                            if item not in get_list(kept, field):
+                                append_to_list(kept, field, item)
                 deduped_refs = [kept_by_ref[ref] for ref in order]
                 if len(deduped_refs) != len(child_refs):
                     fam["child_ref_list"] = deduped_refs
@@ -477,7 +436,7 @@ def _commit_merge(
         ).fetchall()
         for row in fam_rows_ev:
             fam = json.loads(row["json_data"])
-            erefs = _get_list(fam, "event_ref_list")
+            erefs = get_list(fam, "event_ref_list")
             winner_already = any(
                 e.get("ref") == winner_ev for e in erefs if isinstance(e, dict)
             )
@@ -514,6 +473,8 @@ def _commit_merge(
             GROUP BY obj_handle, obj_class, ref_handle, ref_class
         )
     """)
+    # Reason: the moved rows include those of loser data that was not merged.
+    rebuild_person_references(conn, winner_handle, wp)
 
     conn.execute("DELETE FROM person WHERE handle=?", (loser_handle,))
 
