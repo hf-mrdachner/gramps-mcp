@@ -23,6 +23,7 @@ answer says that something was withheld, so that it is not taken for "nothing
 found" (issue #73).
 """
 
+import asyncio
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
@@ -38,8 +39,8 @@ WITHHELD_NOTICE = (
     "'nothing found': do not create a new record because of it, ask the user."
 )
 CUT_OFF_NOTICE = (
-    "Note: the search was stopped early because too many matches cannot be "
-    "returned in privacy mode. There may be more results: narrow the search."
+    "Note: not all matches were checked, because privacy mode makes long searches "
+    "slow. There may be more results: narrow the search or ask for more of them."
 )
 
 # Object type of the hits of each call that can return private objects.
@@ -53,7 +54,8 @@ _PRIVATE_KINDS = {
 
 # Reason: on Gramps Web every living check is a request of its own.
 WEB_PAGE_SIZE = 100
-WEB_MAX_PAGES = 5
+WEB_MAX_PAGES = 5  # more if the caller asks for more results than that
+WEB_PARALLEL_CHECKS = 10
 _DEFAULT_PAGE_SIZE = 20
 
 
@@ -118,20 +120,36 @@ async def visible_hits(
     wanted = params.pagesize or _DEFAULT_PAGE_SIZE
     skip = ((params.page or 1) - 1) * wanted
     found = SearchHits()
-    async for item in _matches(client, api_call, params, tree_id, found):
+    # Reason: checks of a local database are cheap and cannot run in parallel.
+    parallel = 1 if has_local_data(client) else WEB_PARALLEL_CHECKS
+
+    async def is_withheld(item: Dict) -> bool:
         kind = _PRIVATE_KINDS[api_call] or str(item.get("object_type", "")).lower()
-        if await privacy.withheld(kind, item.get("object", item)):
-            found.withheld = True
-        elif skip:
-            skip -= 1
-            found.total += 1
-        elif len(found.hits) < wanted:
-            found.hits.append(item)
-            found.total += 1
-        else:
-            # Reason: checking every match only to count them would be slow.
-            found.more = True
-            break
+        return await privacy.withheld(kind, item.get("object", item))
+
+    needed = skip + wanted
+    async for items in _matches(client, api_call, params, tree_id, needed, found):
+        for start in range(0, len(items), parallel):
+            if parallel > 1 and len(found.hits) == wanted:
+                # Reason: looking for one more visible match could take hundreds
+                # of requests, so only say that there may be more.
+                found.cut_off = True
+                return found
+            chunk = items[start : start + parallel]
+            checks = await asyncio.gather(*(is_withheld(item) for item in chunk))
+            for item, withheld in zip(chunk, checks):
+                if withheld:
+                    found.withheld = True
+                elif skip:
+                    skip -= 1
+                    found.total += 1
+                elif len(found.hits) < wanted:
+                    found.hits.append(item)
+                    found.total += 1
+                else:
+                    # Reason: checking all matches only to count them is slow.
+                    found.more = True
+                    return found
     return found
 
 
@@ -164,10 +182,18 @@ def _items(response) -> List[Dict]:
 
 
 async def _matches(
-    client, api_call: ApiCalls, params: BaseModel, tree_id: str, found: SearchHits
+    client,
+    api_call: ApiCalls,
+    params: BaseModel,
+    tree_id: str,
+    needed: int,
+    found: SearchHits,
 ):
     """
-    Yield all matches, independent of the requested page.
+    Yield lists of matches, independent of the requested page.
+
+    Sets found.cut_off if matches were left unread. At least ``needed`` matches
+    are read if there are that many.
 
     Reason: withheld hits must not use up the page, otherwise visible matches
     behind them would be lost without a trace.
@@ -184,13 +210,14 @@ async def _matches(
     if has_local_data(client):
         # Reason: the local backends scan everything anyway, and their full-text
         # search ignores the page number.
-        for item in await fetch(1, 10**9):
-            yield item
+        yield await fetch(1, 10**9)
         return
-    for page in range(1, WEB_MAX_PAGES + 1):
+    pages = max(WEB_MAX_PAGES, -(-needed // WEB_PAGE_SIZE))
+    for page in range(1, pages + 1):
         items = await fetch(page, WEB_PAGE_SIZE)
-        for item in items:
-            yield item
-        if len(items) < WEB_PAGE_SIZE:
+        # Reason: only an empty page is the end. The server can leave out single
+        # hits after paging, so a short page may have others behind it.
+        if not items:
             return
-    found.cut_off = True
+        yield items
+    found.cut_off = bool(await fetch(pages + 1, WEB_PAGE_SIZE))

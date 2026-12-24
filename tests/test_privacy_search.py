@@ -133,39 +133,69 @@ async def test_xml_backend_withholds_too(monkeypatch, gpkg_path):
 
 
 class _PagedWeb:
-    """Gramps Web with 250 persons, of whom only the last 10 are deceased."""
+    """Gramps Web in which only some of the persons are deceased."""
 
-    def __init__(self, dead_from=240):
-        self.dead_from = dead_from
+    def __init__(self, count=250, dead=(), missing=()):
+        self.count = count
+        self.dead = set(dead)
+        self.missing = set(missing)
         self.pages = []
+        self.checks = 0
 
     async def make_api_call(self, api_call, params=None, tree_id="", **url_params):
         if api_call == ApiCalls.GET_LIVING:
-            return {"living": int(url_params["handle"]) < self.dead_from}
+            self.checks += 1
+            return {"living": int(url_params["handle"]) not in self.dead}
         self.pages.append(params.page)
         start = (params.page - 1) * params.pagesize
-        everyone = [{"handle": str(i)} for i in range(250)]
-        return everyone[start:start + params.pagesize]
+        numbers = range(self.count)[start:start + params.pagesize]
+        # Like the search endpoint, drop missing objects after paging
+        return [{"handle": str(i)} for i in numbers if i not in self.missing]
 
 
-async def test_web_reads_further_pages_until_enough_are_visible(monkeypatch):
+@pytest.fixture
+def web_search(monkeypatch):
     from gramps_mcp.models.parameters.base_params import BaseGetMultipleParams
 
     monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
-    client, params = _PagedWeb(), BaseGetMultipleParams(pagesize=5)
-    found = await _visible_hits.visible_hits(client, ApiCalls.GET_PEOPLE, params, "t")
+
+    async def search(client, pagesize):
+        params = BaseGetMultipleParams(pagesize=pagesize)
+        return await _visible_hits.visible_hits(
+            client, ApiCalls.GET_PEOPLE, params, "t"
+        )
+
+    return search
+
+
+async def test_web_reads_further_pages_until_enough_are_visible(web_search):
+    client = _PagedWeb(dead=range(240, 250))
+    found = await web_search(client, 5)
     assert [p["handle"] for p in found.hits] == ["240", "241", "242", "243", "244"]
-    assert (client.pages, found.more, found.withheld) == ([1, 2, 3], True, True)
+    assert client.pages == [1, 2, 3] and found.withheld
 
 
-async def test_web_search_that_is_cut_off_says_so(monkeypatch):
-    from gramps_mcp.models.parameters.base_params import BaseGetMultipleParams
+async def test_web_short_page_is_not_the_end(web_search):
+    found = await web_search(_PagedWeb(dead=[249], missing=[7]), 5)
+    assert [p["handle"] for p in found.hits] == ["249"]
+    assert not found.cut_off
 
-    monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
-    monkeypatch.setattr(_visible_hits, "WEB_MAX_PAGES", 2)
-    params = BaseGetMultipleParams(pagesize=5)
-    found = await _visible_hits.visible_hits(
-        _PagedWeb(), ApiCalls.GET_PEOPLE, params, "t"
-    )
-    assert found.hits == [] and found.cut_off
-    assert _visible_hits.CUT_OFF_NOTICE in found.render("people", "")
+
+async def test_web_stops_checking_when_the_page_is_full(web_search):
+    client = _PagedWeb(count=500, dead=[0])
+    found = await web_search(client, 1)
+    assert len(found.hits) == 1 and found.cut_off
+    assert client.checks <= _visible_hits.WEB_PARALLEL_CHECKS
+
+
+async def test_web_page_limit_follows_the_requested_number(web_search):
+    found = await web_search(_PagedWeb(count=800, dead=range(800)), 1000)
+    assert (len(found.hits), found.cut_off, found.withheld) == (800, False, False)
+
+
+@pytest.mark.parametrize("count,cut_off", [(500, False), (501, True)])
+async def test_web_search_that_is_cut_off_says_so(web_search, count, cut_off):
+    found = await web_search(_PagedWeb(count=count), 5)
+    assert found.hits == [] and found.cut_off is cut_off
+    text = found.render("people")
+    assert (_visible_hits.CUT_OFF_NOTICE in text) is cut_off
