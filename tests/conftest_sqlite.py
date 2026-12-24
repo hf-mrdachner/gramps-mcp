@@ -301,7 +301,7 @@ NOTES = [
 
 MEDIA = [
     ("h_me_photo", "O0001", {
-        "_class": "MediaObject", "handle": "h_me_photo", "gramps_id": "O0001",
+        "_class": "Media", "handle": "h_me_photo", "gramps_id": "O0001",
         "path": "/photos/family.jpg", "mime": "image/jpeg",
         "desc": "Family photo 1975", "checksum": "abc123def456",
         "date": _EMPTY_DATE,

@@ -159,7 +159,7 @@ def _insert_note(conn, handle: str, gramps_id: str) -> None:
 
 def _insert_media(conn, handle: str, gramps_id: str) -> None:
     data = {
-        "_class": "MediaObject", "handle": handle, "gramps_id": gramps_id,
+        "_class": "Media", "handle": handle, "gramps_id": gramps_id,
         "path": "/test.jpg", "mime": "image/jpeg", "desc": "Test", "checksum": "abc",
         "date": _EMPTY_DATE, "note_list": [], "citation_list": [],
         "attribute_list": [], "tag_list": [], "media_list": [], "change": 0, "private": False,
