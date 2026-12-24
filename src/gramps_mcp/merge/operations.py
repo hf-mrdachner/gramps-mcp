@@ -32,6 +32,7 @@ from copy import deepcopy
 from typing import Dict, List, Optional, Set, Tuple, Union
 
 from ..privacy import LocalPrivacy
+from .names import name_is_covered
 
 
 class SelfMergeError(ValueError):
@@ -360,7 +361,12 @@ def merge_persons(
     loser_surname = _primary_surname(loser_name).strip().lower()
     winner_surname = _primary_surname(winner_name).strip().lower()
     names_differ = loser_first != winner_first or loser_surname != winner_surname
-    if names_differ:
+    # Reason: the winner may already have the name, e.g. from an earlier merge
+    # that was undone with split_person, which leaves the winner unchanged.
+    already_stored = any(
+        name_is_covered(loser_name, n) for n in _get_list(wp, "alternate_names")
+    )
+    if names_differ and not already_stored:
         alt = deepcopy(loser_name)
         alt["type"] = {"_class": "NameType", "value": 2, "string": ""}
         _append_to_list(wp, "alternate_names", alt)
