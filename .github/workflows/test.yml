@@ -74,6 +74,10 @@ jobs:
           # without a shared volume the worker looks for the tree in its own
           # empty /root/.gramps/grampsdb and every async task fails with
           # "Database path ... not found".
+          # The other volumes are shared for the same reason, as in the official
+          # docker-compose file: the worker records the task status in the user
+          # database (otherwise tasks stay PENDING forever), updates the search
+          # index and writes report files to the cache.
           # GRAMPSWEB_RATELIMIT_ENABLED=False: the login endpoint is limited to
           # 1/second server-side; our test suite authenticates per-test and
           # blows through that in well under a second, so real requests started
@@ -81,28 +85,15 @@ jobs:
           docker run -d --name grampsweb \
             --network host \
             -v gramps_db:/root/.gramps/grampsdb \
+            -v gramps_users:/app/users \
+            -v gramps_index:/app/indexdir \
+            -v gramps_cache:/app/cache \
             -e GRAMPSWEB_SECRET_KEY="$GRAMPSWEB_SECRET_KEY" \
             -e GRAMPSWEB_TREE="CI Test Tree" \
             -e GRAMPSWEB_RATELIMIT_ENABLED=False \
             -e GRAMPSWEB_CELERY_CONFIG__broker_url=redis://localhost:6379/0 \
             -e GRAMPSWEB_CELERY_CONFIG__result_backend=redis://localhost:6379/0 \
             ghcr.io/gramps-project/grampsweb:latest
-
-      - name: Start Celery worker
-        # Analysis tools (ancestors/descendants/tree-info) run as async Celery
-        # tasks server-side; without a worker consuming the Redis queue they
-        # hang until the client-side 60s timeout.
-        run: |
-          docker run -d --name grampsweb-celery \
-            --network host \
-            -v gramps_db:/root/.gramps/grampsdb \
-            -e GRAMPSWEB_SECRET_KEY="$GRAMPSWEB_SECRET_KEY" \
-            -e GRAMPSWEB_TREE="CI Test Tree" \
-            -e GRAMPSWEB_RATELIMIT_ENABLED=False \
-            -e GRAMPSWEB_CELERY_CONFIG__broker_url=redis://localhost:6379/0 \
-            -e GRAMPSWEB_CELERY_CONFIG__result_backend=redis://localhost:6379/0 \
-            ghcr.io/gramps-project/grampsweb:latest \
-            celery -A gramps_webapi.celery worker --loglevel=INFO --concurrency=2
 
       - name: Wait for Gramps Web API to become reachable
         run: |
@@ -118,6 +109,27 @@ jobs:
           docker logs grampsweb --tail 200
           exit 1
 
+      - name: Start Celery worker
+        # Analysis tools (ancestors/descendants/tree-info) run as async Celery
+        # tasks server-side; without a worker consuming the Redis queue they
+        # hang until the client-side 60s timeout.
+        # Started after the API is up, because both containers run the migrations
+        # of the shared user database on startup.
+        run: |
+          docker run -d --name grampsweb-celery \
+            --network host \
+            -v gramps_db:/root/.gramps/grampsdb \
+            -v gramps_users:/app/users \
+            -v gramps_index:/app/indexdir \
+            -v gramps_cache:/app/cache \
+            -e GRAMPSWEB_SECRET_KEY="$GRAMPSWEB_SECRET_KEY" \
+            -e GRAMPSWEB_TREE="CI Test Tree" \
+            -e GRAMPSWEB_RATELIMIT_ENABLED=False \
+            -e GRAMPSWEB_CELERY_CONFIG__broker_url=redis://localhost:6379/0 \
+            -e GRAMPSWEB_CELERY_CONFIG__result_backend=redis://localhost:6379/0 \
+            ghcr.io/gramps-project/grampsweb:latest \
+            celery -A gramps_webapi.celery worker --loglevel=INFO --concurrency=2
+
       - name: Create CI test user
         # Single-tree deployment (no GRAMPSWEB_TREE_MULTI), so --tree is not
         # required — see gramps_webapi/__main__.py user_add: `--tree` is only
@@ -129,6 +141,16 @@ jobs:
           docker exec grampsweb python3 -m gramps_webapi user add \
             ci_user ci_password --role 5
 
+      - name: Look up the tree ID
+        # Gramps Web generates the ID when it creates the tree, and /api/trees/<id>
+        # answers 404 for any other value. "-" stands for the user's own tree.
+        run: |
+          token=$(curl -sSf http://localhost:5000/api/token/ \
+            --json '{"username": "ci_user", "password": "ci_password"}' | jq -er .access_token)
+          tree_id=$(curl -sSf http://localhost:5000/api/trees/- \
+            -H "Authorization: Bearer $token" | jq -er .id)
+          echo "GRAMPS_TREE_ID=$tree_id" >> "$GITHUB_ENV"
+
       - name: Start gramps-mcp server
         # tests/test_server.py talks to the gramps-mcp HTTP server itself
         # (localhost:8000), not directly to the Gramps Web API — start it here.
@@ -136,7 +158,6 @@ jobs:
           GRAMPS_API_URL: http://localhost:5000
           GRAMPS_USERNAME: ci_user
           GRAMPS_PASSWORD: ci_password
-          GRAMPS_TREE_ID: default
         run: |
           nohup uv run python -m src.gramps_mcp.server > gramps-mcp-server.log 2>&1 &
           for i in $(seq 1 30); do
@@ -156,7 +177,6 @@ jobs:
           GRAMPS_API_URL: http://localhost:5000
           GRAMPS_USERNAME: ci_user
           GRAMPS_PASSWORD: ci_password
-          GRAMPS_TREE_ID: default
         run: |
           uv run pytest \
             tests/test_server.py \
