@@ -33,6 +33,7 @@ from typing import Dict, List, Optional, Set, Tuple, Union
 from ..privacy import LocalPrivacy
 from .backup import load_backups, remove_backup, save_backup
 from .names import name_is_covered
+from .references import rebuild_person_references
 
 
 class SelfMergeError(ValueError):
@@ -528,7 +529,7 @@ def _commit_merge(
 
 def _restore_person(conn: sqlite3.Connection, backup: dict) -> Tuple[bool, str]:
     """
-    Re-insert a backed-up person into the person table.
+    Re-insert a backed-up person and its outgoing reference rows.
 
     Does not restore family links (too risky to automate — user should
     review in Gramps afterwards).
@@ -558,6 +559,7 @@ def _restore_person(conn: sqlite3.Connection, backup: dict) -> Tuple[bool, str]:
         (loser_handle, loser_id, given, surname,
          lp.get("gender", 2), json.dumps(lp, ensure_ascii=False)),
     )
+    rebuild_person_references(conn, loser_handle, lp)
     return True, f"Restored: {loser_id} ({LocalPrivacy(conn).name(lp)})"
 
 
@@ -571,7 +573,8 @@ def split_person(
 
     Reads the sidecar backup file written by merge_persons.  The winner
     person is NOT modified — its merged data must be cleaned up manually
-    in Gramps afterwards.
+    in Gramps afterwards.  Only its rows in the reference table are rebuilt,
+    because the merge moved the loser's rows to it.
 
     Args:
         conn: SQLite connection.
@@ -609,12 +612,22 @@ def split_person(
 
     messages.append(f"Splitting {len(matching)} person(s) from {gramps_id}...")
     restored = 0
+    winner_handles: Set[str] = set()
     with conn:
         for rec in matching:
             ok, msg = _restore_person(conn, rec)
             messages.append(msg)
             if ok:
                 restored += 1
+                winner_handles.add(rec["winner_handle"])
+        # Reason: the winner may have been edited since the merge, so its
+        # current JSON decides which of the moved rows it keeps.
+        for handle in winner_handles:
+            row = conn.execute(
+                "SELECT json_data FROM person WHERE handle=?", (handle,)
+            ).fetchone()
+            if row is not None:
+                rebuild_person_references(conn, handle, json.loads(row["json_data"]))
 
     messages.append(f"Restored: {restored}/{len(matching)} person(s)")
     messages.append(
