@@ -34,6 +34,10 @@ from typing import Dict, List, Optional, Set, Tuple, Union
 from ..privacy import LocalPrivacy
 
 
+class SelfMergeError(ValueError):
+    """Raised when winner and loser of a merge are the same person."""
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -264,10 +268,21 @@ def merge_persons(
 
     Returns:
         Human-readable list of changes made (or that would be made).
+
+    Raises:
+        SelfMergeError: If both handles refer to the same person.
     """
     wp_row = conn.execute(
         "SELECT gramps_id, json_data FROM person WHERE handle=?", (winner_handle,)
     ).fetchone()
+    # Reason: the merge deletes the loser row after updating the winner, so a
+    # self-merge would delete the person.
+    if winner_handle == loser_handle:
+        person_id = wp_row["gramps_id"] if wp_row is not None else winner_handle
+        raise SelfMergeError(
+            f"Cannot merge person {person_id} into themselves: "
+            "winner and loser are the same person."
+        )
     lp_row = conn.execute(
         "SELECT gramps_id, json_data FROM person WHERE handle=?", (loser_handle,)
     ).fetchone()
