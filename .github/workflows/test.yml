@@ -196,3 +196,14 @@ jobs:
       - name: Show Celery worker logs
         if: always()
         run: docker logs grampsweb-celery --tail 200
+
+      - name: Temporary diagnostics
+        if: always()
+        run: |
+          token=$(curl -sSf http://localhost:5000/api/token/ --json '{"username": "ci_user", "password": "ci_password"}' | jq -er .access_token)
+          a="Authorization: Bearer $token"; b=http://localhost:5000/api
+          echo "gql:"; curl -s -G "$b/people/" -H "$a" --data-urlencode 'gql=gramps_id="I0001"'
+          echo; echo "url with description:"; curl -s "$b/places/" -H "$a" --json '{"name":{"value":"X"},"place_type":"City","urls":[{"type":"Web Home","path":"https://example.com","description":"d"}]}'
+          echo; echo "url with desc:"; curl -s -o /dev/null -w '%{http_code}' "$b/places/" -H "$a" --json '{"name":{"value":"X"},"place_type":"City","urls":[{"type":"Web Home","path":"https://example.com","desc":"d"}]}'
+          echo; for i in people families; do echo "$i:"; curl -s "$b/$i/?keys=gramps_id" -H "$a"; done
+          echo; curl -s "$b/metadata/" -H "$a" | jq -c '{gramps_webapi, gramps}'
