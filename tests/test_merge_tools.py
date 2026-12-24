@@ -37,8 +37,8 @@ from gramps_mcp.merge.detect import (
     normalize,
     similarity_score,
 )
+from gramps_mcp.merge.event_details import events_match as _events_match
 from gramps_mcp.merge.operations import (
-    _events_match,
     _primary_surname,
     load_backups,
     merge_persons,
@@ -68,6 +68,12 @@ CREATE TABLE event (
     handle VARCHAR(50) PRIMARY KEY NOT NULL,
     json_data TEXT, gramps_id TEXT,
     description TEXT, place VARCHAR(50),
+    change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
+);
+CREATE TABLE note (
+    handle VARCHAR(50) PRIMARY KEY NOT NULL,
+    json_data TEXT, gramps_id TEXT,
+    format INTEGER DEFAULT 0,
     change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
 );
 CREATE TABLE reference (

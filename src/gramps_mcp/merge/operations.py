@@ -39,6 +39,13 @@ from .details import (
     merge_event_indices,
     merge_references,
 )
+from .events import (
+    EventMerge,
+    apply_event_merge,
+    plan_event_merge,
+    restore_events,
+    with_replaced_events,
+)
 from .names import name_is_covered
 from .references import rebuild_person_references
 
@@ -63,118 +70,6 @@ def _primary_surname(primary_name: dict) -> str:
     """
     surname_list = primary_name.get("surname_list", [])
     return surname_list[0].get("surname", "") if surname_list else ""
-
-
-# ---------------------------------------------------------------------------
-# Event deduplication helpers
-# ---------------------------------------------------------------------------
-
-def _date_key(ev: dict) -> Tuple[int, int, int]:
-    """
-    Return (year, month, day) from a Gramps event — (0, 0, 0) if absent.
-
-    Args:
-        ev: Gramps event JSON dict.
-
-    Returns:
-        Tuple of (year, month, day).
-    """
-    dv = ev.get("date", {}).get("dateval") or [0, 0, 0, False]
-    return (int(dv[2]), int(dv[1]), int(dv[0]))
-
-
-def _events_match(ev1: dict, ev2: dict) -> bool:
-    """
-    Return True if two events represent the same occurrence.
-
-    Matches on type + date (year/month/day) + place handle.
-
-    Args:
-        ev1: Gramps event JSON dict.
-        ev2: Gramps event JSON dict.
-
-    Returns:
-        True if events are considered duplicates.
-    """
-    if ev1.get("type", {}).get("value") != ev2.get("type", {}).get("value"):
-        return False
-    if _date_key(ev1) != _date_key(ev2):
-        return False
-    if ev1.get("place") != ev2.get("place"):
-        return False
-    return True
-
-
-def _find_duplicate_events(
-    conn: sqlite3.Connection,
-    wp: dict,
-    lp: dict,
-) -> Tuple[Set[str], Dict[str, dict], Set[str], Dict[str, str]]:
-    """
-    Identify loser events that duplicate a winner event.
-
-    When a match is found, the loser event's citations are merged into the
-    winner event rather than creating a second event entry.
-
-    Shared event handles (same handle in both persons' event_ref_list) are
-    skipped from deletion — only the loser ref is excluded from the merge,
-    the shared event row is preserved.
-
-    Args:
-        conn: SQLite connection.
-        wp: Winner person JSON.
-        lp: Loser person JSON.
-
-    Returns:
-        Tuple of:
-          events_to_skip   — loser event handles to exclude from event_ref_list merge
-          event_updates    — winner_event_handle -> updated event JSON
-          events_to_delete — loser event handles to remove from the event table
-          events_to_replace — loser_event_handle -> winner_event_handle (for family fixup)
-    """
-    events_to_skip: Set[str] = set()
-    event_updates: Dict[str, dict] = {}
-    events_to_delete: Set[str] = set()
-    events_to_replace: Dict[str, str] = {}
-
-    winner_events: Dict[str, dict] = {}
-    for eref in get_list(wp, "event_ref_list"):
-        row = conn.execute(
-            "SELECT json_data FROM event WHERE handle=?", (eref["ref"],)
-        ).fetchone()
-        if row is not None:
-            winner_events[eref["ref"]] = json.loads(row["json_data"])
-
-    for eref in get_list(lp, "event_ref_list"):
-        lh = eref["ref"]
-        lrow = conn.execute(
-            "SELECT json_data FROM event WHERE handle=?", (lh,)
-        ).fetchone()
-        if lrow is None:
-            continue
-        lev = json.loads(lrow["json_data"])
-
-        for wh, wev in winner_events.items():
-            if not _events_match(wev, lev):
-                continue
-            events_to_skip.add(lh)
-            if lh == wh:
-                # Same DB row shared by winner and loser — skip the ref
-                # but do NOT delete the event (winner still needs it).
-                break
-            merged = deepcopy(wev)
-            w_cits: set = set(get_list(merged, "citation_list"))
-            for c in get_list(lev, "citation_list"):
-                if c not in w_cits:
-                    append_to_list(merged, "citation_list", c)
-                    w_cits.add(c)
-            if merged != wev:
-                event_updates[wh] = merged
-            events_to_delete.add(lh)
-            events_to_replace[lh] = wh
-            break
-
-    return events_to_skip, event_updates, events_to_delete, events_to_replace
 
 
 def _item_key(item: Union[dict, str]) -> str:
@@ -211,10 +106,10 @@ def merge_persons(
 
     In dry_run mode the changes are computed and returned but nothing is
     written to the database.  When dry_run=False a full transaction is
-    executed and (if backup_file is given) the loser JSON is persisted so
-    split_person can undo the merge later.  The backup is written before the
-    commit; if that fails, the whole open transaction on the connection is
-    rolled back, including the caller's own uncommitted changes.
+    executed and (if backup_file is given) the loser JSON and the deleted events
+    are persisted so split_person can undo the merge later.  The backup is
+    written before the commit; if that fails, the whole open transaction on the
+    connection is rolled back, including the caller's own uncommitted changes.
 
     Args:
         conn: SQLite connection to a Gramps database.
@@ -251,15 +146,10 @@ def merge_persons(
 
     changes: List[str] = []
 
-    events_to_skip, event_updates, events_to_delete, events_to_replace = _find_duplicate_events(conn, wp, lp)
-    if events_to_delete:
-        type_labels = []
-        for h in events_to_delete:
-            row = conn.execute("SELECT json_data FROM event WHERE handle=?", (h,)).fetchone()
-            if row is not None:
-                ev = json.loads(row["json_data"])
-                type_labels.append(ev.get("type", {}).get("string", "?") or "?")
-        changes.append(f"dedupliziert {len(events_to_delete)} Event(s): {', '.join(type_labels)}")
+    event_merge = plan_event_merge(conn, wp, lp)
+    changes.extend(event_merge.changes)
+    # Reason: lp itself goes to the backup and must stay as it is.
+    absorbed = with_replaced_events(lp, event_merge)
 
     # Handles embedded objects and plain handles; see merge_references for the rest
     def _merge_field(f: str) -> None:
@@ -281,8 +171,7 @@ def merge_persons(
         if f not in REFERENCE_FIELDS:
             _merge_field(f)
             continue
-        skip = events_to_skip if f == "event_ref_list" else set()
-        ref_changes, positions = merge_references(wp, lp, f, frozenset(skip))
+        ref_changes, positions = merge_references(wp, absorbed, f)
         changes.extend(ref_changes)
         if f == "event_ref_list":
             event_positions = positions
@@ -320,14 +209,14 @@ def merge_persons(
         with conn:
             _commit_merge(
                 conn, wp, winner_handle, loser_handle,
-                event_updates, events_to_delete, events_to_replace,
-                loser_family_handles,
+                event_merge, loser_family_handles,
             )
             # Reason: written last inside the transaction, so that a failed
             # write rolls the merge back and a failed statement writes nothing.
             if backup_file:
                 backup_record = save_backup(
-                    backup_file, loser_handle, lp, winner_handle, winner_id, loser_id
+                    backup_file, loser_handle, lp, winner_handle, winner_id, loser_id,
+                    events=list(event_merge.deleted.values()),
                 )
     except sqlite3.Error:
         if backup_file and backup_record is not None:
@@ -342,9 +231,7 @@ def _commit_merge(
     wp: dict,
     winner_handle: str,
     loser_handle: str,
-    event_updates: Dict[str, dict],
-    events_to_delete: Set[str],
-    events_to_replace: Dict[str, str],
+    event_merge: EventMerge,
     loser_family_handles: Set[str],
 ) -> None:
     """
@@ -355,10 +242,7 @@ def _commit_merge(
         wp: Updated winner person JSON.
         winner_handle: Winner handle.
         loser_handle: Loser handle (will be deleted).
-        event_updates: Mapping of winner event handles to updated event JSON.
-        events_to_delete: Loser event handles to remove.
-        events_to_replace: Loser event handle -> winner event handle; used to fix
-            family event_ref_lists so no dangling refs are left after deletion.
+        event_merge: Events to update, delete and replace in families.
         loser_family_handles: Family handles from loser's family/parent_family lists;
             used for a targeted fetch instead of a full table scan.
     """
@@ -369,12 +253,6 @@ def _commit_merge(
          _primary_surname(wp["primary_name"]),
          winner_handle),
     )
-
-    for ev_handle, ev_data in event_updates.items():
-        conn.execute(
-            "UPDATE event SET json_data=? WHERE handle=?",
-            (json.dumps(ev_data, ensure_ascii=False), ev_handle),
-        )
 
     # Only fetch families that actually reference the loser — O(k) not O(N)
     if loser_family_handles:
@@ -425,38 +303,7 @@ def _commit_merge(
                     (json.dumps(fam, ensure_ascii=False), row["handle"]),
                 )
 
-    # Fix family event_ref_lists: loser events being deleted may still be
-    # referenced by families (e.g. the marriage event appears in both the
-    # person's and the family's event_ref_list). Replace or remove each
-    # deleted loser event handle across ALL families that reference it.
-    for loser_ev, winner_ev in events_to_replace.items():
-        fam_rows_ev = conn.execute(
-            "SELECT handle, json_data FROM family WHERE json_data LIKE ?",
-            (f"%{loser_ev}%",),
-        ).fetchall()
-        for row in fam_rows_ev:
-            fam = json.loads(row["json_data"])
-            erefs = get_list(fam, "event_ref_list")
-            winner_already = any(
-                e.get("ref") == winner_ev for e in erefs if isinstance(e, dict)
-            )
-            new_erefs = []
-            for e in erefs:
-                if not (isinstance(e, dict) and e.get("ref") == loser_ev):
-                    new_erefs.append(e)
-                elif not winner_already:
-                    # Replace loser ref with winner ref in-place
-                    replaced = dict(e)
-                    replaced["ref"] = winner_ev
-                    new_erefs.append(replaced)
-                    winner_already = True
-                # else: winner already present — just drop the loser ref
-            if new_erefs != erefs:
-                fam["event_ref_list"] = new_erefs
-                conn.execute(
-                    "UPDATE family SET json_data=? WHERE handle=?",
-                    (json.dumps(fam, ensure_ascii=False), row["handle"]),
-                )
+    apply_event_merge(conn, event_merge)
 
     conn.execute(
         "UPDATE reference SET obj_handle=? WHERE obj_handle=?",
@@ -477,11 +324,6 @@ def _commit_merge(
     rebuild_person_references(conn, winner_handle, wp)
 
     conn.execute("DELETE FROM person WHERE handle=?", (loser_handle,))
-
-    for ev_handle in events_to_delete:
-        conn.execute("DELETE FROM event WHERE handle=?", (ev_handle,))
-        conn.execute("DELETE FROM reference WHERE obj_handle=?", (ev_handle,))
-        conn.execute("DELETE FROM reference WHERE ref_handle=?", (ev_handle,))
 
 
 # ---------------------------------------------------------------------------
@@ -532,6 +374,8 @@ def split_person(
     """
     Undo a prior merge by recreating all persons merged into gramps_id.
 
+    Events the merge deleted as duplicates are recreated, too.
+
     Reads the sidecar backup file written by merge_persons.  The winner
     person is NOT modified — its merged data must be cleaned up manually
     in Gramps afterwards.  Only its rows in the reference table are rebuilt,
@@ -579,6 +423,7 @@ def split_person(
             ok, msg = _restore_person(conn, rec)
             messages.append(msg)
             if ok:
+                messages.extend(restore_events(conn, rec))
                 restored += 1
                 winner_handles.add(rec["winner_handle"])
         # Reason: the winner may have been edited since the merge, so its

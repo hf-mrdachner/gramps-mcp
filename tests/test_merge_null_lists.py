@@ -205,7 +205,11 @@ class TestNullEventLists:
         """Citations of the duplicate event are combined."""
         conn = self._db({"citation_list": winner}, {"citation_list": loser})
 
-        assert _merge(conn) == ["dedupliziert 1 Event(s): ?"]
+        added = ": +1 citation_list" if winner is None and loser else ""
+        assert _merge(conn) == [
+            "dedupliziert 1 Event(s): ?",
+            f"event E2 merged into E1{added}",
+        ]
         assert _load(conn, "event", "h_ev_w")["citation_list"] == expected
 
     @pytest.mark.parametrize("side", ["winner", "loser"])
