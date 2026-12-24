@@ -1,0 +1,160 @@
+# gramps-mcp - AI-Powered Genealogy Research & Management
+# Copyright (C) 2025 cabout.me
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published
+# by the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+"""
+Sidecar backup file with the undo records of merge_persons.
+
+The file is a JSON list with one record per merge, read by split_person.
+"""
+
+import json
+import os
+import shutil
+import stat
+import time
+import uuid
+from contextlib import suppress
+from typing import List
+
+
+class MergeBackupError(Exception):
+    """Raised when the undo record of a merge cannot be stored."""
+
+
+def load_backups(backup_file: str) -> List[dict]:
+    """
+    Load merge backup records from a sidecar JSON file.
+
+    Args:
+        backup_file: Absolute path to the backup JSON file.
+
+    Returns:
+        List of backup dicts (empty list if file does not exist).
+    """
+    if os.path.exists(backup_file):
+        with open(backup_file, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return []
+
+
+def _write_records(backup_file: str, records: List[dict]) -> None:
+    """
+    Replace the backup file atomically.
+
+    Args:
+        backup_file: Absolute path to the backup JSON file.
+        records: All records the file should contain.
+
+    Raises:
+        OSError: If the file cannot be written.
+        ValueError: If a record cannot be encoded.
+    """
+    # Reason: os.replace on a symbolic link would replace the link itself.
+    target = os.path.realpath(backup_file)
+    temp_file = f"{target}.{uuid.uuid4().hex}.tmp"
+    try:
+        with open(temp_file, "x", encoding="utf-8") as f:
+            json.dump(records, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        if os.path.exists(target):
+            shutil.copymode(target, temp_file)
+        os.replace(temp_file, target)
+    except BaseException:
+        with suppress(OSError):
+            # Reason: Windows cannot delete a read-only file, and copymode may
+            # have made this one read-only.
+            os.chmod(temp_file, stat.S_IREAD | stat.S_IWRITE)
+            os.remove(temp_file)
+        raise
+
+
+def save_backup(
+    backup_file: str,
+    loser_handle: str,
+    loser_json: dict,
+    winner_handle: str,
+    winner_id: str,
+    loser_id: str,
+) -> dict:
+    """
+    Append one merge record to the sidecar backup file.
+
+    An existing file that cannot be read is left untouched.
+
+    Args:
+        backup_file: Absolute path to the backup JSON file.
+        loser_handle: DB handle of the deleted loser.
+        loser_json: Full Gramps JSON of the loser before deletion.
+        winner_handle: DB handle of the surviving winner.
+        winner_id: Gramps ID of the winner.
+        loser_id: Gramps ID of the loser.
+
+    Returns:
+        The stored record, for remove_backup().
+
+    Raises:
+        MergeBackupError: If the existing file cannot be read or the new one
+            cannot be written.
+    """
+    # Reason: ValueError covers invalid JSON as well as encoding errors.
+    try:
+        records = load_backups(backup_file)
+        if not isinstance(records, list):
+            raise ValueError("expected a JSON list")
+    except (OSError, ValueError) as e:
+        raise MergeBackupError(
+            f"Nothing was changed: the existing merge backup file {backup_file} "
+            f"cannot be read ({e}). Repair it or move it away, then merge again."
+        ) from e
+
+    record = {
+        "timestamp": int(time.time()),
+        "winner_id": winner_id,
+        "loser_id": loser_id,
+        "winner_handle": winner_handle,
+        "loser_handle": loser_handle,
+        "loser_json": loser_json,
+    }
+    try:
+        _write_records(backup_file, records + [record])
+    except (OSError, ValueError) as e:
+        raise MergeBackupError(
+            f"Nothing was changed: the merge backup file {backup_file} "
+            f"cannot be written ({e})."
+        ) from e
+    return record
+
+
+def remove_backup(backup_file: str, record: dict) -> None:
+    """
+    Remove the record of a merge that was not committed.
+
+    Failures are ignored: split_person skips a record whose loser still
+    exists, and the database error is the one the caller has to see.
+
+    Args:
+        backup_file: Absolute path to the backup JSON file.
+        record: Record returned by save_backup().
+    """
+    with suppress(OSError, ValueError):
+        records = load_backups(backup_file)
+        # Reason: search from the end, an equal earlier record is not ours.
+        for i in range(len(records) - 1, -1, -1):
+            if records[i] == record:
+                del records[i]
+                _write_records(backup_file, records)
+                return

@@ -25,13 +25,13 @@ both from MCP tools and standalone scripts.
 """
 
 import json
-import os
 import sqlite3
 import time
 from copy import deepcopy
 from typing import Dict, List, Optional, Set, Tuple, Union
 
 from ..privacy import LocalPrivacy
+from .backup import load_backups, remove_backup, save_backup
 from .names import name_is_covered
 
 
@@ -85,58 +85,6 @@ def _primary_surname(primary_name: dict) -> str:
     """
     surname_list = primary_name.get("surname_list", [])
     return surname_list[0].get("surname", "") if surname_list else ""
-
-
-# ---------------------------------------------------------------------------
-# Backup helpers
-# ---------------------------------------------------------------------------
-
-def load_backups(backup_file: str) -> List[dict]:
-    """
-    Load merge backup records from a sidecar JSON file.
-
-    Args:
-        backup_file: Absolute path to the backup JSON file.
-
-    Returns:
-        List of backup dicts (empty list if file does not exist).
-    """
-    if os.path.exists(backup_file):
-        with open(backup_file, "r", encoding="utf-8") as f:
-            return json.load(f)
-    return []
-
-
-def save_backup(
-    backup_file: str,
-    loser_handle: str,
-    loser_json: dict,
-    winner_handle: str,
-    winner_id: str,
-    loser_id: str,
-) -> None:
-    """
-    Append one merge record to the sidecar backup file.
-
-    Args:
-        backup_file: Absolute path to the backup JSON file.
-        loser_handle: DB handle of the deleted loser.
-        loser_json: Full Gramps JSON of the loser before deletion.
-        winner_handle: DB handle of the surviving winner.
-        winner_id: Gramps ID of the winner.
-        loser_id: Gramps ID of the loser.
-    """
-    records = load_backups(backup_file)
-    records.append({
-        "timestamp": int(time.time()),
-        "winner_id": winner_id,
-        "loser_id": loser_id,
-        "winner_handle": winner_handle,
-        "loser_handle": loser_handle,
-        "loser_json": loser_json,
-    })
-    with open(backup_file, "w", encoding="utf-8") as f:
-        json.dump(records, f, ensure_ascii=False, indent=2)
 
 
 # ---------------------------------------------------------------------------
@@ -288,7 +236,9 @@ def merge_persons(
     In dry_run mode the changes are computed and returned but nothing is
     written to the database.  When dry_run=False a full transaction is
     executed and (if backup_file is given) the loser JSON is persisted so
-    split_person can undo the merge later.
+    split_person can undo the merge later.  The backup is written before the
+    commit; if that fails, the whole open transaction on the connection is
+    rolled back, including the caller's own uncommitted changes.
 
     Args:
         conn: SQLite connection to a Gramps database.
@@ -302,6 +252,7 @@ def merge_persons(
 
     Raises:
         SelfMergeError: If both handles refer to the same person.
+        MergeBackupError: If the backup cannot be written; nothing is changed.
     """
     wp_row = conn.execute(
         "SELECT gramps_id, json_data FROM person WHERE handle=?", (winner_handle,)
@@ -404,14 +355,24 @@ def merge_persons(
     loser_family_handles = set(
         _get_list(lp, "family_list") + _get_list(lp, "parent_family_list")
     )
-    with conn:
-        _commit_merge(
-            conn, wp, winner_handle, loser_handle,
-            event_updates, events_to_delete, events_to_replace, loser_family_handles,
-        )
-
-    if backup_file:
-        save_backup(backup_file, loser_handle, lp, winner_handle, winner_id, loser_id)
+    backup_record: Optional[dict] = None
+    try:
+        with conn:
+            _commit_merge(
+                conn, wp, winner_handle, loser_handle,
+                event_updates, events_to_delete, events_to_replace,
+                loser_family_handles,
+            )
+            # Reason: written last inside the transaction, so that a failed
+            # write rolls the merge back and a failed statement writes nothing.
+            if backup_file:
+                backup_record = save_backup(
+                    backup_file, loser_handle, lp, winner_handle, winner_id, loser_id
+                )
+    except sqlite3.Error:
+        if backup_file and backup_record is not None:
+            remove_backup(backup_file, backup_record)
+        raise
 
     return changes
 
