@@ -29,7 +29,7 @@ import os
 import sqlite3
 import time
 from copy import deepcopy
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple, Union
 
 from ..privacy import LocalPrivacy
 
@@ -216,6 +216,26 @@ def _find_duplicate_events(
     return events_to_skip, event_updates, events_to_delete, events_to_replace
 
 
+def _item_key(item: Union[dict, str]) -> str:
+    """
+    Return the key that identifies a list entry when merging two persons.
+
+    Args:
+        item: Plain handle, reference object with a "ref" handle, or embedded
+            object without one (URL, attribute, address, LDS ordinance).
+
+    Returns:
+        The handle, or the canonical JSON of an embedded object.
+    """
+    if not isinstance(item, dict):
+        return item
+    if "ref" in item:
+        return item["ref"]
+    # Reason: embedded objects have no identity of their own, so only entries
+    # that are equal in every property count as duplicates.
+    return json.dumps(item, sort_keys=True)
+
+
 # ---------------------------------------------------------------------------
 # Core merge
 # ---------------------------------------------------------------------------
@@ -268,18 +288,18 @@ def merge_persons(
                 type_labels.append(ev.get("type", {}).get("string", "?") or "?")
         changes.append(f"dedupliziert {len(events_to_delete)} Event(s): {', '.join(type_labels)}")
 
-    # Single merge function handles both dict-ref fields and plain handle lists
+    # Single merge function handles references, embedded objects and plain handles
     def _merge_field(f: str) -> None:
-        w_refs = {x["ref"] if isinstance(x, dict) else x for x in wp.get(f, [])}
+        w_keys = {_item_key(x) for x in wp.get(f, [])}
         added = []
         for item in lp.get(f, []):
-            ref = item["ref"] if isinstance(item, dict) else item
-            if ref not in w_refs:
-                if f == "event_ref_list" and ref in events_to_skip:
+            key = _item_key(item)
+            if key not in w_keys:
+                if f == "event_ref_list" and key in events_to_skip:
                     continue
                 wp.setdefault(f, []).append(item)
-                w_refs.add(ref)
-                added.append(ref)
+                w_keys.add(key)
+                added.append(key)
         if added:
             changes.append(f"+{len(added)} {f}")
 
