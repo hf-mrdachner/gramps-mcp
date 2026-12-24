@@ -48,6 +48,7 @@ from ..models.parameters.place_params import PlaceSearchParams
 from ..models.parameters.repository_params import RepositoriesParams
 from ..models.parameters.search_params import SearchParams
 from ..models.parameters.source_params import SourceSearchParams
+from ._visible_hits import visible_hits
 
 logger = logging.getLogger(__name__)
 
@@ -166,53 +167,18 @@ async def _search_entities(
         settings = get_settings()
         tree_id = settings.gramps_tree_id
 
-        # Search using unified API client
-        response = await client.make_api_call(
-            api_call=api_call, params=params, tree_id=tree_id
-        )
+        found = await visible_hits(client, api_call, params, tree_id)
 
-        # Extract results and count from response
-        if isinstance(response, list):
-            results = response
-            total_count = len(results)
-        else:
-            results = response.get("data", [])
-            total_count = response.get("total_count", len(results))
+        # Process each result with the appropriate handler
+        body = ""
+        for item in found.hits:
+            # Extract object from search result wrapper if needed
+            handle = item.get("object", item).get("handle", "")
+            if handle:
+                body += await format_handler(client, tree_id, handle)
 
-        # Format results
-        if not results:
-            formatted_results = f"No {entity_type} found"
-        else:
-            actual_total = total_count if total_count is not None else len(results)
-            displayed_count = len(results)
-
-            if actual_total > displayed_count:
-                header = (
-                    f"Found {actual_total} {entity_type} "
-                    f"(showing {displayed_count}):\n\n"
-                )
-            else:
-                header = f"Found {actual_total} {entity_type}:\n\n"
-
-            formatted_results = header
-
-            # Process each result with the appropriate handler
-            results_to_display = (
-                results[: params.pagesize] if params.pagesize else results
-            )
-            for item in results_to_display:
-                if not isinstance(item, dict):
-                    continue
-
-                # Extract object from search result wrapper if needed
-                obj = item.get("object", item)
-                handle = obj.get("handle", "")
-
-                if handle:
-                    item_formatted = await format_handler(client, tree_id, handle)
-                    formatted_results += item_formatted
-
-        return [TextContent(type="text", text=formatted_results)]
+        text = found.render(entity_type, body=body)
+        return [TextContent(type="text", text=text)]
 
     except Exception as e:
         return _format_error_response(e, f"{entity_type} search")
@@ -414,50 +380,15 @@ async def find_anything_tool(client, arguments: Dict) -> List[TextContent]:
         settings = get_settings()
         tree_id = settings.gramps_tree_id
 
-        # Search using unified API client with headers for total count
-        response, headers = await client.make_api_call(
-            api_call=ApiCalls.GET_SEARCH,
-            params=params,
-            tree_id=tree_id,
-            with_headers=True,
-        )
+        found = await visible_hits(client, ApiCalls.GET_SEARCH, params, tree_id)
 
-        # Extract results and count from response and headers
-        if isinstance(response, list):
-            results = response
-        else:
-            results = response.get("data", [])
+        # Process each result with type-specific handler
+        body = ""
+        for item in found.hits:
+            body += await format_search_result_by_type(client, item)
 
-        total_count = int(headers.get("x-total-count", len(results)))
-
-        if not results:
-            formatted_results = f"No records found matching '{params.query}'"
-        else:
-            actual_total = total_count if total_count is not None else len(results)
-            displayed_count = len(results)
-
-            if actual_total > displayed_count:
-                header = (
-                    f"Found {actual_total} records matching '{params.query}' "
-                    f"(showing {displayed_count}):\n\n"
-                )
-            else:
-                header = f"Found {actual_total} records matching '{params.query}':\n\n"
-
-            formatted_results = header
-
-            # Process each result with type-specific handler
-            results_to_display = (
-                results[: params.pagesize] if params.pagesize else results
-            )
-            for item in results_to_display:
-                if not isinstance(item, dict):
-                    continue
-
-                result_formatted = await format_search_result_by_type(client, item)
-                formatted_results += result_formatted
-
-        return [TextContent(type="text", text=formatted_results)]
+        text = found.render("records", f" matching '{params.query}'", body)
+        return [TextContent(type="text", text=text)]
 
     except Exception as e:
         return _format_error_response(e, "full-text search")

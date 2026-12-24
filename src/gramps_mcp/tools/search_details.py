@@ -1301,38 +1301,13 @@ async def get_type_tool(arguments: Dict) -> List[TextContent]:
     if not handle and not gramps_id:
         return [TextContent(type="text", text="Error: handle or gramps_id is required")]
 
-    # If gramps_id provided but no handle, find the handle first
-    if gramps_id and not handle:
-        from .search_basic import find_type_tool
-
-        search_result = await find_type_tool(
-            {"type": entity_type, "gql": f'gramps_id="{gramps_id}"', "max_results": 1}
-        )
-
-        # Extract handle from search result
-        search_text = search_result[0].text
-        # Reason: pass search failures (e.g. no database connected) on unchanged
-        # instead of reporting them as a missing record.
-        if search_text.startswith("Error:"):
-            return search_result
-
-        import re
-
-        # Reason: the handle ends its result line; names can contain brackets too.
-        handle_match = re.search(r"\[([^\]]+)\]\s*$", search_text, re.MULTILINE)
-        if not handle_match:
-            return [
-                TextContent(
-                    type="text",
-                    text=f"Error: {entity_type} with gramps_id '{gramps_id}' not found",
-                )
-            ]
-        handle = handle_match.group(1)
-
+    # Reason: the ID is resolved directly and not through find_type, which leaves
+    # out living persons in privacy mode.
+    target = {"handle": handle} if handle else {"gramps_id": gramps_id}
     if entity_type == "person":
-        return await get_person_tool({"person_handle": handle})
+        return await get_person_tool(target)
     elif entity_type == "family":
-        return await get_family_tool({"family_handle": handle})
+        return await get_family_tool(target)
 
     return [
         TextContent(
