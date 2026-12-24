@@ -108,7 +108,8 @@ cp .env.example .env
 # Edit .env, see "Environment Configuration" below
 ```
 
-   - Local Gramps database or `.gpkg` / `.gramps` file: set `GRAMPS_DB_PATH`, or skip
+   - Local Gramps database or `.gpkg` / `.gramps` file: set `GRAMPS_DB_PATH` and delete the
+     `GRAMPS_API_URL`, `GRAMPS_USERNAME`, `GRAMPS_PASSWORD` and `GRAMPS_TREE_ID` lines, or skip
      the `.env` file and use `list_databases` + `open_database` at runtime
    - Gramps Web: set the URL, username, password and tree ID (shown under System
      Information in Gramps Web)
@@ -387,7 +388,7 @@ What recent changes have been made to my family tree in the last week?
 
 ### Logs
 
-The server writes its log messages to the terminal it runs in (stderr). With stdio
+The server writes its log messages to the terminal it runs in. With stdio
 transport, look in the MCP log of your client.
 
 ## License
