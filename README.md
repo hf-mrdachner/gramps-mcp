@@ -90,40 +90,31 @@ No more manual data entry, no context switching between apps, no generic genealo
 
 ### Quick Start
 
-1. **Ensure Gramps Web is Running**:
-   - Follow the [Gramps Web setup guide](https://www.grampsweb.org/install_setup/setup/) to get your family tree online
-   - Note your Gramps Web URL, username, and password
-   - Find your tree ID under System Information in your Gramps Web interface
+1. **Get the Code and Install Dependencies**:
 
-2. **Start the Server**:
-
-```bash
-# Download the configuration
-curl -O https://raw.githubusercontent.com/cabout-me/gramps-mcp/main/docker-compose.yml
-curl -O https://raw.githubusercontent.com/cabout-me/gramps-mcp/main/.env.example
-cp .env.example .env
-# Edit .env with your Gramps Web API credentials
-
-# Start the server
-docker-compose up -d
-```
-
-That's it! The MCP server will be running at `http://localhost:8000/mcp`
-
-### Alternative: Run Without Docker
-
-If you prefer to run the server directly with Python:
-
-1. **Setup Python Environment**:
 ```bash
 # Install uv (if not already installed)
 curl -LsSf https://astral.sh/uv/install.sh | sh
 
-# Install dependencies
+git clone https://github.com/hf-mrdachner/gramps-mcp.git
+cd gramps-mcp
 uv sync
 ```
 
-2. **Run the Server**:
+2. **Choose a Backend**:
+
+```bash
+cp .env.example .env
+# Edit .env, see "Environment Configuration" below
+```
+
+   - Local Gramps database or `.gpkg` / `.gramps` file: set `GRAMPS_DB_PATH`, or skip
+     the `.env` file and use `list_databases` + `open_database` at runtime
+   - Gramps Web: set the URL, username, password and tree ID (shown under System
+     Information in Gramps Web)
+
+3. **Run the Server**:
+
 ```bash
 # HTTP transport (for web-based MCP clients)
 uv run python -m src.gramps_mcp.server
@@ -202,19 +193,6 @@ GRAMPS_DB_PATH=/path/to/your/family-tree.gpkg  # or .gramps file
 
 Add to your Claude Desktop MCP configuration file (`claude_desktop_config.json`):
 
-**Using Docker** (works with both pre-built and local images):
-```json
-{
-  "mcpServers": {
-    "gramps": {
-      "command": "docker",
-      "args": ["exec", "-i", "gramps-mcp-gramps-mcp-1", "python", "-m", "src.gramps_mcp.server", "stdio"]
-    }
-  }
-}
-```
-
-**Using uv directly** (if running without Docker):
 ```json
 {
   "mcpServers": {
@@ -231,14 +209,8 @@ Add to your Claude Desktop MCP configuration file (`claude_desktop_config.json`)
 
 OpenWebUI recommends using the [mcpo proxy](https://docs.openwebui.com/openapi-servers/mcp/) to expose MCP servers as OpenAPI endpoints.
 
-**With uv:**
 ```bash
 uvx mcpo --port 8000 -- uv run python -m src.gramps_mcp.server stdio
-```
-
-**With Docker:**
-```bash
-uvx mcpo --port 8000 -- docker exec -i gramps-mcp-gramps-mcp-1 uv run python -m src.gramps_mcp.server stdio
 ```
 
 ### Claude Code
@@ -250,10 +222,6 @@ claude mcp add --transport http gramps http://localhost:8000/mcp
 
 **Stdio Transport** (direct connection, more efficient):
 ```bash
-# Using Docker
-claude mcp add --transport stdio gramps "docker exec -i gramps-mcp-gramps-mcp-1 sh -c 'cd /app && python -m src.gramps_mcp.server stdio'"
-
-# Using uv directly (requires local setup)
 claude mcp add --transport stdio gramps "uv run python -m src.gramps_mcp.server stdio"
 ```
 
@@ -275,7 +243,7 @@ For any other MCP client, use the HTTP transport endpoint:
 
 ## Direct Backends (Local File Access)
 
-Both direct backends work without a running Gramps Web server, Docker, GTK,
+Both direct backends work without a running Gramps Web server, GTK,
 or the `gramps` Python package.
 
 | | SQLite backend | XML backend |
@@ -417,15 +385,10 @@ What recent changes have been made to my family tree in the last week?
 
 **Tool timeout errors**: Check your network connection and consider increasing timeout values for large datasets.
 
-**Docker issues**: Ensure Docker and Docker Compose are installed and running.
+### Logs
 
-### Debug Mode
-
-To enable debug logging, check your application logs with:
-
-```bash
-docker-compose logs -f
-```
+The server writes its log messages to the terminal it runs in (stderr). With stdio
+transport, look in the MCP log of your client.
 
 ## License
 
@@ -459,11 +422,16 @@ tests create records. `.github/workflows/test.yml` shows the full setup.
 
 ### Community & Support
 
-- **Bug Reports & Feature Requests**: [GitHub Issues](https://github.com/cabout/gramps-mcp/issues)
-- **Questions & Discussions**: [GitHub Discussions](https://github.com/cabout/gramps-mcp/discussions)
-- **Documentation**: [Project Wiki](https://github.com/cabout/gramps-mcp/wiki)
+- **Bug Reports, Feature Requests & Questions**: [GitHub Issues](https://github.com/hf-mrdachner/gramps-mcp/issues)
 
 ## Acknowledgments
+
+This project started as a fork of [cabout-me/gramps-mcp](https://github.com/cabout-me/gramps-mcp)
+by Matthijs Pietrala (cabout.me). The original MCP server, its tool design and the
+Gramps Web backend come from there. It is now developed independently, with a focus on
+working directly with local Gramps databases. Many thanks for the groundwork!
+
+Thanks also to:
 
 - The Gramps Project team for creating excellent genealogy software
 - Anthropic for developing the Model Context Protocol
