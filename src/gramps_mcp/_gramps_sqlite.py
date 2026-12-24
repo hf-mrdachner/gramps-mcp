@@ -1456,7 +1456,7 @@ def _empty_gramps_json(obj_type: str) -> Dict:
             "type": {"_class": "NoteType", "value": 1, "string": ""}, "tag_list": [],
         },
         "media": {
-            "_class": "MediaObject", "path": "", "mime": "", "desc": "",
+            "_class": "Media", "path": "", "mime": "", "desc": "",
             "checksum": "", "date": _denorm_date({}),
             "note_list": [], "citation_list": [], "attribute_list": [],
             "tag_list": [], "media_list": [],
