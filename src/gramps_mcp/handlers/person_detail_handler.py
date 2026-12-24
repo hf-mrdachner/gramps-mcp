@@ -26,6 +26,7 @@ from ..privacy import (
     redact_if_living,
 )
 from .date_handler import format_date
+from .note_handler import note_preview
 from .place_handler import format_place
 
 
@@ -323,14 +324,7 @@ async def format_person_detail(client, tree_id: str, handle: str) -> str:
         )
         note_type = note_data.get("type", "")
         note_id = note_data.get("gramps_id", "")
-        text_field = note_data.get("text", {})
-        note_text_raw = (
-            text_field.get("string", "")
-            if isinstance(text_field, dict)
-            else str(text_field)
-        )
-        note_text = note_text_raw[:50] + ("..." if len(note_text_raw) > 50 else "")
-        result += f"- {note_type}: {note_text} ({note_id})\n"
+        result += f"- {note_type}: {note_preview(note_data)} ({note_id})\n"
 
     # Splice the Family IDs summary in at the position reserved earlier (right
     # after the header, before Born/Died/RELATIONS) — a directly-queryable

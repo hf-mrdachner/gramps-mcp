@@ -28,6 +28,28 @@ logger = logging.getLogger(__name__)
 
 # Constants
 MAX_NOTE_LENGTH = 500
+NOTE_PREVIEW_LENGTH = 50
+
+
+def note_preview(note_data: dict) -> str:
+    """
+    Return the beginning of a note's text for use in a list of notes.
+
+    Does not apply privacy mode; callers have to check that themselves.
+
+    Args:
+        note_data (dict): Note data from make_api_call.
+
+    Returns:
+        str: The text, shortened to NOTE_PREVIEW_LENGTH characters plus "...".
+    """
+    text = note_data.get("text") or ""
+    # Reason: all backends return Gramps' StyledText object, not a plain string.
+    if isinstance(text, dict):
+        text = text.get("string") or ""
+    if len(text) > NOTE_PREVIEW_LENGTH:
+        return text[:NOTE_PREVIEW_LENGTH] + "..."
+    return text
 
 
 async def format_note(client, tree_id: str, handle: str) -> str:
