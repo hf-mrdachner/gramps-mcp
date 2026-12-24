@@ -30,6 +30,7 @@ from mcp.types import TextContent
 
 from ..client import GrampsAPIError, get_client
 from ..merge.detect import find_duplicate_persons
+from ..merge.operations import SelfMergeError
 from ..merge.operations import merge_persons as _merge_persons
 from ..merge.operations import split_person as _split_person
 from ..models.parameters.merge_params import (
@@ -195,7 +196,7 @@ async def merge_persons_tool(arguments: Dict) -> List[TextContent]:
             )
         return [TextContent(type="text", text="\n".join(lines))]
 
-    except GrampsAPIError as e:
+    except (GrampsAPIError, SelfMergeError) as e:
         return [TextContent(type="text", text=f"Error: {e}")]
     finally:
         pass  # SQLite singleton — do not close
