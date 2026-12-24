@@ -24,6 +24,8 @@ damage earlier backups, and a failed merge must not leave a record behind.
 import json
 import os
 import sqlite3
+import stat
+import sys
 from typing import Optional
 
 import pytest
@@ -165,6 +167,28 @@ class TestBackupCannotBeWritten:
         assert list(db.iterdump()) == before
         assert backup.read_bytes() == content
         assert os.listdir(backup.parent) == [backup.name]
+
+    @pytest.mark.skipif(
+        sys.platform != "win32",
+        reason="POSIX allows replacing a read-only file, so the merge succeeds",
+    )
+    def test_read_only_file(self, db, backup):
+        """A read-only file is kept and no copy of the records stays behind."""
+        _write_earlier(backup)
+        content = backup.read_bytes()
+        before = list(db.iterdump())
+        os.chmod(backup, stat.S_IREAD)
+
+        try:
+            with pytest.raises(MergeBackupError, match="Nothing was changed"):
+                _merge(db, backup)
+
+            assert os.listdir(backup.parent) == [backup.name]
+            assert backup.read_bytes() == content
+            assert list(db.iterdump()) == before
+        finally:
+            for path in backup.parent.iterdir():
+                os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
 
 
 class TestToolReportsBackupError:

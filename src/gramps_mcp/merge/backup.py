@@ -23,6 +23,7 @@ The file is a JSON list with one record per merge, read by split_person.
 import json
 import os
 import shutil
+import stat
 import time
 import uuid
 from contextlib import suppress
@@ -74,6 +75,9 @@ def _write_records(backup_file: str, records: List[dict]) -> None:
         os.replace(temp_file, target)
     except BaseException:
         with suppress(OSError):
+            # Reason: Windows cannot delete a read-only file, and copymode may
+            # have made this one read-only.
+            os.chmod(temp_file, stat.S_IREAD | stat.S_IWRITE)
             os.remove(temp_file)
         raise
 

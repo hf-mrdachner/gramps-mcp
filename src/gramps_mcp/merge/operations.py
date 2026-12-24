@@ -237,7 +237,8 @@ def merge_persons(
     written to the database.  When dry_run=False a full transaction is
     executed and (if backup_file is given) the loser JSON is persisted so
     split_person can undo the merge later.  The backup is written before the
-    commit; if that fails, the merge is rolled back.
+    commit; if that fails, the whole open transaction on the connection is
+    rolled back, including the caller's own uncommitted changes.
 
     Args:
         conn: SQLite connection to a Gramps database.
