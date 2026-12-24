@@ -103,6 +103,10 @@ REPOSITORY_TYPE: Dict[int, str] = {
     10: "Computer Format", 11: "Audio/Video", 12: "Collection",
     13: "Miscellaneous",
 }
+URL_TYPE: Dict[int, str] = {
+    -1: "Unknown", 0: "Custom", 1: "E-mail", 2: "Web Home",
+    3: "Web Search", 4: "FTP",
+}
 
 _TYPE_MAPS: Dict[str, Dict[int, str]] = {
     "EventType": EVENT_TYPE,
@@ -113,13 +117,14 @@ _TYPE_MAPS: Dict[str, Dict[int, str]] = {
     "PlaceType": PLACE_TYPE,
     "NoteType": NOTE_TYPE,
     "RepositoryType": REPOSITORY_TYPE,
+    "UrlType": URL_TYPE,
     "NameOriginType": {},
 }
 # Custom sentinel value per type class (used when string field is non-empty)
 _CUSTOM: Dict[str, int] = {
     "EventType": 0, "FamilyRelType": 4, "EventRoleType": 0,
     "ChildRefType": 7, "NameType": 0, "PlaceType": 0,
-    "NoteType": 0, "RepositoryType": 0, "NameOriginType": 0,
+    "NoteType": 0, "RepositoryType": 0, "UrlType": 0, "NameOriginType": 0,
 }
 # Reverse maps: display string → int value
 _REV_TYPE_MAPS: Dict[str, Dict[str, int]] = {
@@ -1122,22 +1127,39 @@ def _denorm_place_ref(ref: Any) -> Any:
     return result
 
 
+def _denorm_url_type(url_type: Any) -> Dict:
+    """
+    Convert the type of a URL to a complete Gramps UrlType object.
+
+    Args:
+        url_type: Type name, numeric code, typed dict (with or without
+            ``_class``), or an empty value if the caller gave no type.
+
+    Returns:
+        Dict like ``{"_class": "UrlType", "value": 2, "string": ""}``.
+    """
+    if isinstance(url_type, dict):
+        if "value" in url_type:
+            return {"string": "", **url_type, "_class": "UrlType"}
+        url_type = url_type.get("string")
+    if isinstance(url_type, int):
+        return {"_class": "UrlType", "value": url_type, "string": ""}
+    # Reason: "Unknown" is the Gramps default. An empty name would otherwise
+    # become a custom type without a label.
+    return _denorm_type(url_type or "Unknown", "UrlType")
+
+
 def _denorm_url(url: Any) -> Any:
     """Denormalise a single URL dict back to Gramps JSON format."""
     if not isinstance(url, dict):
         return url
     path = url.get("path") or url.get("href", "")
     desc = url.get("desc") or url.get("description", "")
-    url_type = url.get("type", {})
-    if not isinstance(url_type, dict):
-        url_type = {"_class": "UrlType", "value": 0, "string": ""}
-    elif "_class" not in url_type:
-        url_type = {"_class": "UrlType", **url_type}
     return {
         "_class": "Url",
         "path": path,
         "desc": desc,
-        "type": url_type,
+        "type": _denorm_url_type(url.get("type")),
         "private": bool(url.get("private", False)),
     }
 
