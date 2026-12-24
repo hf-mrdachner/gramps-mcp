@@ -78,10 +78,12 @@ jobs:
           # docker-compose file: the worker records the task status in the user
           # database (otherwise tasks stay PENDING forever), updates the search
           # index and writes report files to the cache.
-          # GRAMPSWEB_RATELIMIT_ENABLED=False: the login endpoint is limited to
+          # GRAMPSWEB_RATELIMIT_ENABLED=false: the login endpoint is limited to
           # 1/second server-side; our test suite authenticates per-test and
           # blows through that in well under a second, so real requests started
           # failing with HTTP 429. Fine to disable for this throwaway instance.
+          # The value is parsed as JSON: "False" would be a non-empty string and
+          # leave the limit on.
           docker run -d --name grampsweb \
             --network host \
             -v gramps_db:/root/.gramps/grampsdb \
@@ -90,7 +92,7 @@ jobs:
             -v gramps_cache:/app/cache \
             -e GRAMPSWEB_SECRET_KEY="$GRAMPSWEB_SECRET_KEY" \
             -e GRAMPSWEB_TREE="CI Test Tree" \
-            -e GRAMPSWEB_RATELIMIT_ENABLED=False \
+            -e GRAMPSWEB_RATELIMIT_ENABLED=false \
             -e GRAMPSWEB_CELERY_CONFIG__broker_url=redis://localhost:6379/0 \
             -e GRAMPSWEB_CELERY_CONFIG__result_backend=redis://localhost:6379/0 \
             ghcr.io/gramps-project/grampsweb:latest
@@ -124,7 +126,7 @@ jobs:
             -v gramps_cache:/app/cache \
             -e GRAMPSWEB_SECRET_KEY="$GRAMPSWEB_SECRET_KEY" \
             -e GRAMPSWEB_TREE="CI Test Tree" \
-            -e GRAMPSWEB_RATELIMIT_ENABLED=False \
+            -e GRAMPSWEB_RATELIMIT_ENABLED=false \
             -e GRAMPSWEB_CELERY_CONFIG__broker_url=redis://localhost:6379/0 \
             -e GRAMPSWEB_CELERY_CONFIG__result_backend=redis://localhost:6379/0 \
             ghcr.io/gramps-project/grampsweb:latest \
@@ -196,14 +198,3 @@ jobs:
       - name: Show Celery worker logs
         if: always()
         run: docker logs grampsweb-celery --tail 200
-
-      - name: Temporary diagnostics
-        if: always()
-        run: |
-          token=$(curl -sSf http://localhost:5000/api/token/ --json '{"username": "ci_user", "password": "ci_password"}' | jq -er .access_token)
-          a="Authorization: Bearer $token"; b=http://localhost:5000/api
-          echo "gql:"; curl -s -G "$b/people/" -H "$a" --data-urlencode 'gql=gramps_id="I0001"'
-          echo; echo "url with description:"; curl -s "$b/places/" -H "$a" --json '{"name":{"value":"X"},"place_type":"City","urls":[{"type":"Web Home","path":"https://example.com","description":"d"}]}'
-          echo; echo "url with desc:"; curl -s -o /dev/null -w '%{http_code}' "$b/places/" -H "$a" --json '{"name":{"value":"X"},"place_type":"City","urls":[{"type":"Web Home","path":"https://example.com","desc":"d"}]}'
-          echo; for i in people families; do echo "$i:"; curl -s "$b/$i/?keys=gramps_id" -H "$a"; done
-          echo; curl -s "$b/metadata/" -H "$a" | jq -c '{gramps_webapi, gramps}'
