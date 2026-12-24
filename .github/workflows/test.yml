@@ -38,6 +38,11 @@ jobs:
     # Only gate PRs targeting main — dev only needs the fast unit/SQLite tier.
     if: github.event_name == 'pull_request' && github.base_ref == 'main'
     continue-on-error: true
+    env:
+      # Reason: without a pin uv picks the newest Python on the runner, for which
+      # the locked pydantic-core has no wheel and cannot be built. uv reads this
+      # variable in every step, so `uv sync` and `uv run` use the same interpreter.
+      UV_PYTHON: "3.13"
     services:
       redis:
         image: docker.io/valkey/valkey:8-alpine
