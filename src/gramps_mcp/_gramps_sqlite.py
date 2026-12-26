@@ -1,5 +1,6 @@
 # gramps-mcp - AI-Powered Genealogy Research & Management
 # Copyright (C) 2025 cabout.me
+# Modified 2026-12-26: preserve date metadata during SQLite normalization.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published
@@ -166,7 +167,7 @@ def _normalize(obj: Any) -> Any:
     Recursively convert Gramps internal JSON to our flat dict format.
 
     - Typed sub-objects (EventType, etc.) become plain strings.
-    - Date objects are reshaped to ``{dateval, modifier, quality, string, calendar}``.
+    - Date objects retain their metadata, with ``text`` renamed to ``string``.
     - ``_class`` keys are removed from all other dicts.
 
     Args:
@@ -193,6 +194,9 @@ def _normalize(obj: Any) -> Any:
             "string": obj.get("text", ""),
             # Reason: needed to compare years, and lost on write if left out.
             "calendar": obj.get("calendar", 0),
+            "sortval": obj.get("sortval", 0),
+            "newyear": obj.get("newyear", 0),
+            "format": obj.get("format"),
         }
 
     return {k: _normalize(v) for k, v in obj.items() if k != "_class"}
