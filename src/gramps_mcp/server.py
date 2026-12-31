@@ -550,8 +550,12 @@ TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
     "merge_families": {
         "description": (
             "Merge a duplicate family (loser) into a canonical family (winner). "
-            "Updates all person family_list and parent_family_list references, "
-            "then deletes the loser family. dry_run=True (default) shows planned changes."
+            "Parents, children, LDS ordinances and note links that refer to the loser "
+            "follow to the winner. The winner takes over children, events, citations, "
+            "notes, media, attributes, tags, a missing parent and empty fields; "
+            "different values of the loser, also a different father or mother, are "
+            "dropped and listed. dry_run=True (default) shows planned changes without "
+            "writing. SQLite backend only."
         ),
         "schema": MergeFamiliesParams,
         "handler": merge_families_tool,

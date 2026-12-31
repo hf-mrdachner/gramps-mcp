@@ -30,6 +30,7 @@ from typing import Dict, List, Tuple
 
 from ..privacy import LocalPrivacy, is_privacy_mode
 from .details import get_entries, get_list, ref_target, replace_reference
+from .records import parse_record
 from .references import rebuild_person_references
 
 
@@ -127,13 +128,17 @@ def move_note_links(
 
     Returns:
         Handle -> new JSON of the notes that change.
+
+    Raises:
+        RecordMergeError: If a note with such a link is damaged.
     """
     notes: Dict[str, dict] = {}
     link = f"gramps://{obj_class}/handle/{old}"
     for row in conn.execute(
-        "SELECT handle, json_data FROM note WHERE instr(json_data, ?)", (f'{link}"',)
+        "SELECT handle, gramps_id, json_data FROM note WHERE instr(json_data, ?)",
+        (f'{link}"',),
     ):
-        note = json.loads(row["json_data"])
+        note = parse_record(row, "note")
         text = note.get("text")
         # Reason: a text that just ends with the same characters is no link.
         tags = get_list(text, "tags") if isinstance(text, dict) else []

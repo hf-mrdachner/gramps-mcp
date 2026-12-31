@@ -320,6 +320,18 @@ class TestEventData:
         assert _load(conn, "person", "h_x")["birth_ref_index"] == after
         assert ("birth_ref_index" in text) == (before != after)
 
+    @pytest.mark.parametrize("role,index", [(PRIMARY, 2), (WITNESS, -1)])
+    async def test_other_birth_of_the_person(self, conn, role, index):
+        """If the birth becomes a baptism, another own birth takes its place."""
+        _add_events(conn, {"type": {"value": BAPTISM, "string": ""}})
+        _store(conn, "event", _event("e3", "E3", BIRTH, 1850))
+        _store(conn, "event", _event("e4", "E4", DEATH, 1900))
+        refs = [_eref("e2"), _eref("e4"), _eref("e3", role)]
+        _add_person(conn, refs, birth_ref_index=0)
+        text = await _merge(conn)
+        assert _load(conn, "person", "h_x")["birth_ref_index"] == index
+        assert ("birth_ref_index moved to E3" in text) == (role == PRIMARY)
+
     async def test_conflicts_of_living_persons_are_hidden(self, conn, monkeypatch):
         """Values of a living person are not printed, even from the other event."""
         monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
@@ -385,6 +397,16 @@ class TestRefused:
         text = (await merge_events_tool(MERGE))[0].text
         assert "Nothing was changed: the data of person H_X is damaged" in text
         assert not conn.in_transaction
+
+    async def test_damaged_note(self, conn):
+        """A note with a link to the event is named if it cannot be read."""
+        note = {"handle": "n1", "gramps_id": "N1", "format": 0, "change": 0}
+        _store(conn, "note", {**note, "private": False})
+        data = '{"x": "gramps://Event/handle/e2"'
+        conn.execute("UPDATE note SET json_data=?", (data,))
+        conn.commit()
+        text = (await merge_events_tool(MERGE))[0].text
+        assert "Nothing was changed: the data of note N1 is damaged" in text
 
     async def test_null_is_a_dry_run(self, conn):
         """Only an explicit value starts the merge."""

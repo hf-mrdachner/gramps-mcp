@@ -208,6 +208,24 @@ def combine_details(kept: dict, other: dict) -> List[str]:
     return changes
 
 
+def merge_tags(kept: dict, other: dict) -> List[str]:
+    """
+    Add the tags of one object to another.
+
+    Args:
+        kept: Gramps JSON dict, modified in place.
+        other: Gramps JSON dict whose tags are added; not modified.
+
+    Returns:
+        Descriptions of the changes, empty if kept already had all tags.
+    """
+    own = set(get_list(kept, "tag_list"))
+    tags = [tag for tag in get_entries(other, "tag_list") if tag not in own]
+    for tag in dict.fromkeys(tags):
+        append_to_list(kept, "tag_list", tag)
+    return [f"+{len(set(tags))} tag_list"] if tags else []
+
+
 def reference_values(obj: dict, field: str) -> List[Any]:
     """
     Return the distinguishing value of each entry of a reference list.
@@ -251,7 +269,8 @@ def merge_references(
     details: List[str] = []
     positions: Dict[int, int] = {}
     # Reason: as in Gramps, entries are only merged into those kept already
-    # had, so that two references of the other object stay two.
+    # had, so that two references of the other object stay two. For the same
+    # reason, only one entry is merged into another in spite of a different value.
     values = reference_values(kept, field)
     other_values = reference_values(other, field)
 
@@ -264,13 +283,17 @@ def merge_references(
         ]
         match = next((i for i in same if values[i] == value), None)
         if match is None:
-            match = next((i for i in same if None in (values[i], value)), None)
+            free = [i for i in same if i not in positions.values()]
+            match = next((i for i in free if None in (values[i], value)), None)
         if match is not None:
             changes = combine_details(refs[match], ref)
             if get_value(refs[match]) is None and get_value(ref) is not None:
                 refs[match][key] = deepcopy(ref.get(key))
-                values[match] = value
                 changes.append(f"{key} taken over")
+            if values[match] is None:
+                # Reason: also if both roles are unknown, but the other one is a
+                # birth or death.
+                values[match] = value
             if changes:
                 details.append(f"{field} {handle}: {'; '.join(changes)}")
             positions[idx] = match

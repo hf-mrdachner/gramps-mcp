@@ -164,11 +164,40 @@ def _describe_conflicts(
     return lines
 
 
-def _update_indices(person: dict, event: dict) -> List[str]:
+def _other_own_event(
+    privacy: LocalPrivacy, person: dict, event: dict, event_type: int
+) -> Tuple[int, str]:
+    """
+    Find another event of a type that is the person's own.
+
+    Args:
+        privacy: Access to the stored events.
+        person: Person JSON.
+        event: Event that is not meant.
+        event_type: Value of the event type.
+
+    Returns:
+        Position of the first such reference and the Gramps ID of the event, or
+        -1 and an empty string.
+    """
+    for index, ref in enumerate(get_list(person, "event_ref_list")):
+        handle = ref_target(ref)
+        if handle in (None, event["handle"]):
+            continue
+        if type_key(ref.get("role")) not in (None, _ROLE_PRIMARY):
+            continue
+        found = privacy.get("event", handle) or {}
+        if type_key(found.get("type")) == event_type:
+            return index, found.get("gramps_id") or handle
+    return -1, ""
+
+
+def _update_indices(privacy: LocalPrivacy, person: dict, event: dict) -> List[str]:
     """
     Correct the birth and death of a person whose event got another type.
 
     Args:
+        privacy: Access to the stored events.
         person: Person JSON that refers to the event, modified in place.
         event: Merged event.
 
@@ -192,8 +221,11 @@ def _update_indices(person: dict, event: dict) -> List[str]:
                 changes.append(f"{name} set")
         elif index < len(refs) and ref_target(refs[index]) == event["handle"]:
             if not is_type:
-                person[name] = -1
-                changes.append(f"{name} removed, the event has another type")
+                person[name], other = _other_own_event(
+                    privacy, person, event, event_type
+                )
+                result = f"moved to {other}" if other else "removed"
+                changes.append(f"{name} {result}, the event has another type")
     return changes
 
 
@@ -239,7 +271,7 @@ def plan_event_records(
             if details is None:
                 continue
             if table == "person" and new_type:
-                details += _update_indices(obj, event)
+                details += _update_indices(privacy, obj, event)
             merge.update(table, handle, obj)
             label = obj["gramps_id"] or handle
             text = f"* Familie ({label})"

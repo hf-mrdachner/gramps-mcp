@@ -37,6 +37,7 @@ from ..merge.locking import CLOSE_OTHER_PROGRAM, is_locked, write_lock
 from ..merge.operations import SelfMergeError
 from ..merge.operations import merge_persons as _merge_persons
 from ..merge.operations import split_person as _split_person
+from ..merge.records import RecordMergeError
 from ..models.parameters.merge_params import (
     FindDuplicatesParams,
     MergePersonsParams,
@@ -50,6 +51,7 @@ logger = logging.getLogger(__name__)
 _EXPECTED_ERRORS = (
     GrampsAPIError,
     MergeBackupError,
+    RecordMergeError,
     SelfMergeError,
     sqlite3.OperationalError,
     UnicodeEncodeError,

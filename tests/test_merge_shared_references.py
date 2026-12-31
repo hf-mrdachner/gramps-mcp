@@ -382,6 +382,28 @@ class TestEventIndex:
         assert (refs, idx) == ([_event_ref()], 0)
 
 
+@pytest.mark.parametrize(
+    "loser",
+    [[UNKNOWN, WITNESS], [WITNESS, UNKNOWN], [UNKNOWN, PRIMARY, WITNESS]],
+)
+@pytest.mark.parametrize("birth", [True, False])
+def test_unknown_role_is_filled_once(loser, birth):
+    """A second role of the loser is not merged into the same reference."""
+    index = loser.index(UNKNOWN) if birth else -1
+    conn = _make_db(
+        {"event_ref_list": [_event_ref(UNKNOWN)]},
+        {"event_ref_list": list(map(_event_ref, loser)), "birth_ref_index": index},
+    )
+    _merge(conn)
+    merged = _winner_json(conn)
+    roles = [ref["role"]["value"] for ref in merged["event_ref_list"]]
+    assert roles.count(WITNESS) == 1 and len(roles) == 2 + (
+        PRIMARY in loser and not birth
+    )
+    if birth:
+        assert roles[merged["birth_ref_index"]] in (UNKNOWN, PRIMARY)
+
+
 def test_plain_handles_and_nested_rows():
     """Handle lists stay as before; the rows are those of the merged data."""
     loser_name = _person("h_l", "I_L", "Hans", "Mueller", 1, [])["primary_name"]
