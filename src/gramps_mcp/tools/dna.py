@@ -32,6 +32,7 @@ from ..dna import (
     DnaMatch,
     DnaSegment,
     count_other_headers,
+    count_unread_fields,
     is_dna_note,
     is_positional_note,
     parse_dna_note,
@@ -416,6 +417,10 @@ async def update_dna_match_tool(arguments: Dict) -> List[TextContent]:
             )
         else:
             new_text = update_note_text("", existing_match, True).strip()
+            # Reason: a note that is not recognized later would be added again by
+            # every further update.
+            if not is_dna_note(new_text):
+                raise GrampsAPIError("The match has no DNA note and no data was given.")
 
         note_handle = save_dna_note(conn, person, dna_refs, note, new_text)
         note_id = conn.execute(
@@ -436,6 +441,12 @@ async def update_dna_match_tool(arguments: Dict) -> List[TextContent]:
                 " The other values were copied from "
                 f"{notes.positional['gramps_id']}, which was left unchanged."
             )
+            unread = count_unread_fields(old_text)
+            if unread:
+                text += (
+                    f" {unread} header field(s) of {notes.positional['gramps_id']} "
+                    "could not be read and are only in that note."
+                )
         if len(notes.dna) > 1:
             others = ", ".join(str(n["gramps_id"]) for n in notes.dna[1:])
             text += (

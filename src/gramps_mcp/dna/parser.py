@@ -200,6 +200,22 @@ def count_other_headers(text: str) -> int:
     return max(len(headings) - 1, 0)
 
 
+def count_unread_fields(text: str) -> int:
+    """Count the fields of the header that parse_dna_note cannot interpret.
+
+    Args:
+        text (str): Raw note text.
+
+    Returns:
+        int: Number of fields, such as "~45 cM", that are not in its result.
+    """
+    index = _find_header(text)
+    if index is None:
+        return 0
+    header = _parse_header(text.split("\n")[index].strip())
+    return len(header.get("unknown", []))
+
+
 def is_column_header(line: str) -> bool:
     """Tell whether a line is the column-header row of the segment table.
 

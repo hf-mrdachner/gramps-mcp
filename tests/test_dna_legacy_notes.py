@@ -131,3 +131,39 @@ def test_segment_with_chr_prefix_is_dna_data(chromosome):
 def test_largest_segment_with_decimal_comma():
     """The decimal comma is read in the largest segment too."""
     assert parse_dna_note("# X | Largest: 12,5 cM").largest_segment == 12.5
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("notes", [{}, {"a": "# Log"}])
+@pytest.mark.parametrize(
+    "fields", [{"segments": []}, {"source": ""}, {"relationship": " "}]
+)
+async def test_empty_values_do_not_add_notes(notes, fields):
+    """A new note that would not be recognized as DNA data is never written."""
+    conn = _db(notes, list(notes))
+
+    for _ in range(2):
+        assert (await _update(conn, **fields)).startswith("Error:")
+
+    assert _texts(conn) == notes
+    assert _person(conn)["person_ref_list"][0]["note_list"] == list(notes)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["1,234 cM", "~45 cM"])
+async def test_unreadable_field_of_a_copied_header_is_mentioned(field):
+    """The answer says that the old note has more than what was copied."""
+    conn = _db({"a": f"# AncestryDNA | {field}"}, ["a"])
+
+    answer = await _update(conn, relationship="3rd Cousin")
+
+    assert "1 header field(s) of N0001 could not be read" in answer
+    (match,) = await _matches(conn)
+    assert (match["note_id"], match["source"]) == ("N0002", "AncestryDNA")
+
+
+@pytest.mark.asyncio
+async def test_fully_copied_header_has_no_hint():
+    """Without unreadable fields the answer does not mention any."""
+    answer = await _update(_db({"a": _POSITIONAL}, ["a"]), shared_cm=77.0)
+    assert "could not be read" not in answer

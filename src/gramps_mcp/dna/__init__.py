@@ -19,6 +19,7 @@
 from .models import DnaMatch, DnaSegment
 from .parser import (
     count_other_headers,
+    count_unread_fields,
     is_dna_note,
     is_positional_note,
     parse_dna_note,
@@ -29,6 +30,7 @@ __all__ = [
     "DnaSegment",
     "DnaMatch",
     "count_other_headers",
+    "count_unread_fields",
     "is_dna_note",
     "is_positional_note",
     "parse_dna_note",
