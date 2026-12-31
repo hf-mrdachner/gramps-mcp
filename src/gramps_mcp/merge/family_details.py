@@ -159,8 +159,8 @@ def _merge_parents(family: dict, loser: dict) -> Tuple[List[str], List[Conflict]
         own = family.get(f"{role}_handle")
         # Reason: if the couple is entered the other way round, the person in
         # this place is the partner and not somebody else in the same role.
-        if own in parents and not family.get(f"{other_role}_handle"):
-            role, own = other_role, None
+        if own in parents:
+            role, own = other_role, family.get(f"{other_role}_handle")
         if own:
             conflicts.append(Conflict(role, own, handle))
         else:

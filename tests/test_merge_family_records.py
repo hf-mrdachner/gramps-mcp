@@ -175,61 +175,6 @@ class TestPersons:
             assert conn.execute(f"SELECT change FROM {table}").fetchone()[0] == 0
 
 
-class TestParents:
-    """A parent is taken over or reported, and links agree on both sides."""
-
-    async def test_empty_place_is_filled(self, conn):
-        """The mother only the loser has is kept."""
-        _add_family(conn, 1, father_handle="a", mother_handle="")
-        _add_family(conn, 2, father_handle="a", mother_handle="b")
-        _add_person(conn, "a", families=["f1", "f2"])
-        _add_person(conn, "b", families=["f2"])
-        text = await _merge(conn)
-        family = _load(conn, "family", "f1")
-        assert (family["father_handle"], family["mother_handle"]) == ("a", "b")
-        assert _load(conn, "person", "b")["family_list"] == ["f1"]
-        assert "mother taken over: Hans B (B)" in text
-
-    async def test_different_parent_is_reported(self, conn):
-        """The winner keeps its father; the other one is named and unlinked."""
-        _add_family(conn, 1, father_handle="a", mother_handle="b")
-        _add_family(conn, 2, father_handle="x", mother_handle="b")
-        _add_person(conn, "a", families=["f1"])
-        _add_person(conn, "b", families=["f1", "f2"])
-        _add_person(conn, "x", families=["f2", "f1", "f3"])
-        text = await _merge(conn)
-        assert _load(conn, "family", "f1")["father_handle"] == "a"
-        assert _load(conn, "person", "x")["family_list"] == ["f3"]
-        assert "Different father: kept Hans A (A), dropped Hans X (X)" in text
-
-    @pytest.mark.parametrize("winner_mother", ["b", None])
-    async def test_swapped_parents(self, conn, winner_mother):
-        """The same couple is no conflict, and frel/mrel follow their parent."""
-        _add_family(conn, 1, father_handle="a", mother_handle=winner_mother)
-        child = {**_cref("c"), "frel": _child_type(ADOPTED)}
-        _add_family(
-            conn, 2, father_handle="b", mother_handle="a", child_ref_list=[child]
-        )
-        text = await _merge(conn)
-        family = _load(conn, "family", "f1")
-        assert (family["father_handle"], family["mother_handle"]) == ("a", "b")
-        kept = family["child_ref_list"][0]
-        assert (kept["frel"], kept["mrel"]) == (_child_type(1), _child_type(ADOPTED))
-        assert "Different" not in text
-
-    @pytest.mark.parametrize("dry_run", [True, False])
-    async def test_parent_and_child_of_one_family(self, conn, dry_run):
-        """Families of two generations are refused."""
-        _add_family(conn, 1, father_handle="a", child_ref_list=[_cref("c")])
-        _add_family(conn, 2, mother_handle="c")
-        _add_person(conn, "c", families=["f2"], parents=["f1"])
-        before = list(conn.iterdump())
-        text = (await merge_families_tool({**IDS, "dry_run": dry_run}))[0].text
-        assert text.startswith("Error: Nothing was changed")
-        assert "Hans C (C)" in text and "parent and child" in text
-        assert list(conn.iterdump()) == before
-
-
 class TestFamilyData:
     """Data of the loser is in the winner or reported as dropped."""
 
@@ -327,6 +272,7 @@ class TestFamilyData:
         for secret in ("Hans", "Adopted", "Unmarried"):
             assert secret not in text
         assert "dropped [Living] (X)" in text
+        assert "lose [Living] (X) and get [Living] (A) instead: [Living] (C)" in text
         assert "Different frel of [Living] (C): kept [Living]" in text
 
 

@@ -29,7 +29,7 @@ from typing import Dict, List, Tuple
 
 from ..privacy import LIVING, LocalPrivacy, is_privacy_mode
 from .backlinks import move_note_links
-from .details import get_entries, get_list
+from .details import get_entries, get_list, ref_target
 from .family_details import ROLES, Conflict, combine_families, family_members
 from .records import RecordMerge, RecordMergeError, load_record, records_mentioning
 
@@ -74,55 +74,83 @@ class _Persons:
         return is_privacy_mode() and self.privacy.person_living(person)
 
 
-def _refuse_loops(persons: _Persons, family: dict, before: List[dict]) -> None:
+def _refuse_loops(persons: _Persons, winner: dict, loser: dict) -> None:
     """
-    Refuse to make somebody a parent and a child of the same family.
+    Refuse to merge families of which one holds the parents of the other.
 
     Args:
         persons: Persons, for the error message.
-        family: Merged family.
-        before: Winner and loser.
+        winner: Family JSON to keep.
+        loser: Family JSON to absorb.
 
     Raises:
-        RecordMergeError: If the merge would do that.
+        RecordMergeError: If a parent of one family is a child of the other.
     """
-    parents, children = family_members(family)
-    both = parents & children
-    for original in before:
+    members = [family_members(family) for family in (winner, loser)]
+    # Reason: a parent who would be dropped counts as well, because otherwise
+    # the grandchildren would become children of their grandparents.
+    both = (members[0][0] | members[1][0]) & (members[0][1] | members[1][1])
+    for parents, children in members:
         # Reason: an error that one of the families already had is kept.
-        both -= set.intersection(*family_members(original))
+        both -= parents & children
     if both:
         names = ", ".join(persons.label(handle) for handle in sorted(both))
         raise RecordMergeError(
-            f"Nothing was changed: {names} would be parent and child of the merged "
-            "family. The two families are not the same."
+            f"Nothing was changed: {names} would be parent and child of the same "
+            "family. The two families are not duplicates."
         )
 
 
+def _describe_parent(persons: _Persons, conflict: Conflict, loser: dict) -> List[str]:
+    """
+    Name a parent who is dropped, and the children this affects.
+
+    Args:
+        persons: Persons, for their names.
+        conflict: Two different parents.
+        loser: Family JSON to absorb.
+
+    Returns:
+        Lines for the user.
+    """
+    kept, dropped = persons.label(conflict.kept), persons.label(conflict.dropped)
+    lines = [f"Different {conflict.name}: kept {kept}, dropped {dropped}"]
+    refs = map(ref_target, get_entries(loser, "child_ref_list"))
+    children = [persons.label(handle) for handle in dict.fromkeys(refs) if handle]
+    if children:
+        lines.append(
+            f"  Children who lose {dropped} and get {kept} instead: "
+            f"{', '.join(children)}"
+        )
+    lines.append(
+        "  If both are the same person, merge them with merge_persons before "
+        "merging the families."
+    )
+    return lines
+
+
 def _describe_conflict(
-    persons: _Persons, conflict: Conflict, couple_living: bool
-) -> str:
+    persons: _Persons, conflict: Conflict, loser: dict, couple_living: bool
+) -> List[str]:
     """
     Name a value of the loser that is dropped.
 
     Args:
         persons: Persons, for their names.
         conflict: Contradiction found by combine_families().
+        loser: Family JSON to absorb.
         couple_living: Whether data about the parents must not be shown.
 
     Returns:
-        One line for the user.
+        Lines for the user.
     """
     name, kept, dropped, child = conflict
     if name in ROLES:
-        return (
-            f"Different {name}: kept {persons.label(kept)}, "
-            f"dropped {persons.label(dropped)}"
-        )
+        return _describe_parent(persons, conflict, loser)
     if persons.living(child) if child else couple_living:
         kept = dropped = LIVING
     owner = f" of {persons.label(child)}" if child else ""
-    return f"Different {name}{owner}: kept {kept}, dropped {dropped}"
+    return [f"Different {name}{owner}: kept {kept}, dropped {dropped}"]
 
 
 def _move_ordinances(obj: dict, old: str, new: str) -> List[str]:
@@ -236,12 +264,13 @@ def plan_family_records(
         The changed families, persons and notes with a description.
 
     Raises:
-        RecordMergeError: If somebody would be parent and child of the family, or
-            if a record that refers to the loser is damaged.
+        RecordMergeError: If a parent of one family is a child of the other, or if
+            a record that refers to the loser is damaged.
     """
     old, new = loser["handle"], winner["handle"]
     merge = RecordMerge(f"{loser['gramps_id']} → {winner['gramps_id']}")
     persons = _Persons(conn, loser)
+    _refuse_loops(persons, winner, loser)
     couple_living = is_privacy_mode() and any(
         persons.privacy.family_living(family) for family in (winner, loser)
     )
@@ -252,7 +281,6 @@ def plan_family_records(
     changes = _move_ordinances(family, old, new)
     _move_ordinances(absorbed, old, new)
     filled, combined, conflicts = combine_families(family, absorbed)
-    _refuse_loops(persons, family, [winner, loser])
     if family != winner:
         merge.update("family", new, family)
 
@@ -271,9 +299,8 @@ def plan_family_records(
     if changes or combined:
         text = "; ".join([*changes, *combined])
         merge.details.append(f"{winner['gramps_id']}: {text}")
-    merge.details += [
-        _describe_conflict(persons, conflict, couple_living) for conflict in conflicts
-    ]
+    for conflict in conflicts:
+        merge.details += _describe_conflict(persons, conflict, loser, couple_living)
     merge.details += ["", *lines[1:]]
 
     for handle, other in records_mentioning(conn, "family", old):
