@@ -151,7 +151,8 @@ partner is deceased. Gramps IDs, handles, gender and family links stay visible.
 
 Notes attached only to living persons are hidden as well. Other free text (media
 titles, citation pages, source titles, notes shared with deceased persons) is
-**not** filtered.
+**not** filtered. Notes attached to citations, media objects, places, sources or
+repositories are shown even if only a living person uses that record.
 
 `find_type` and `find_anything` leave out living persons, their events and their
 notes, because a hit would confirm the value that was searched for. Living persons

@@ -518,7 +518,8 @@ TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
     "get_note": {
         "description": (
             "Get full note text by gramps_id and find which persons/families have this "
-            "note linked. Scans all persons and families — fact-based, no guessing. "
+            "note linked, directly or through their names, attributes and references. "
+            "Scans all persons and families — fact-based, no guessing. "
             "Notes attached only to other object types (events, citations, sources, "
             "places, media) are not found by this scan."
         ),
@@ -529,7 +530,8 @@ TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
         "description": (
             "Get citation details: page, date, confidence, source title, and "
             "attributes (including _APID, used by Ancestry-style record resolution). "
-            "Also finds which persons/families/events reference this citation. "
+            "Also finds which persons/families/events reference this citation, "
+            "directly or through their names, attributes and references. "
             "Scans all persons/families/events — fact-based, no guessing."
         ),
         "schema": GetCitationParams,
