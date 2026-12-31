@@ -150,13 +150,16 @@ def _random_tree(rng: random.Random) -> sqlite3.Connection:
             "father_handle": father,
             "mother_handle": mother,
             "event_ref_list": _random_refs(rng, handles, 3),
+            "change": 0,
+            "private": False,
         }
         store["family"][f"f{i}"] = family
         families[father].append(f"f{i}")
         families[mother].append(f"f{i}")
         conn.execute(
-            "INSERT INTO family (handle, gramps_id, json_data) VALUES (?, ?, ?)",
-            (f"f{i}", f"F{i}", json.dumps(family)),
+            "INSERT INTO family (handle, gramps_id, json_data, father_handle, "
+            "mother_handle, change, private) VALUES (?, ?, ?, ?, ?, 0, 0)",
+            (f"f{i}", f"F{i}", json.dumps(family), father, mother),
         )
     for handle, own in families.items():
         refs = _random_refs(rng, handles, 2 if handle == "h_x" else 4)
@@ -253,7 +256,8 @@ def test_merge_and_split(seed, tmp_path):
     changes = merge_persons(conn, "h_w", "h_l", dry_run=False, backup_file=backup)
     assert changes == preview
     after = _read(conn)
-    assert column_mismatches(conn, "person") == []
+    for table in ("person", "family", "event"):
+        assert column_mismatches(conn, table) == []
 
     assert after["person"]["h_x"] == before["person"]["h_x"]
     assert after["note"] == before["note"]

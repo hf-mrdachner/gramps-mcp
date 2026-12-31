@@ -28,7 +28,7 @@ import sqlite3
 from typing import Any, Dict, List, Tuple
 
 # Import canonical templates and sub-object denormalisers from the package.
-from gramps_mcp._gramps_sqlite import _denorm_date, _empty_gramps_json
+from gramps_mcp._gramps_sqlite import _denorm_date, _empty_gramps_json, _secondaries
 
 
 # ---------------------------------------------------------------------------
@@ -457,9 +457,8 @@ def _repair_single_ref_column(
     """
     Fix a single reference-type secondary column that drifted from json_data.
 
-    Normalizes both sides with ``or None`` before comparing, matching the
-    convention ``_secondaries()`` uses on write — this treats Gramps
-    Desktop's native "" placeholder and a genuinely missing value as
+    Normalizes both sides with ``or None`` before comparing — this treats
+    Gramps Desktop's native "" placeholder and a genuinely missing value as
     equivalent, so rows never touched by our tool are never flagged.
     """
     rows = conn.execute(
@@ -507,6 +506,39 @@ def repair_citation_secondary_columns(
     return _repair_single_ref_column(conn, "citation", "source_handle", dry_run)
 
 
+def repair_place_secondary_columns(
+    conn: sqlite3.Connection,
+    dry_run: bool,
+) -> Tuple[int, int]:
+    """
+    Fix place.enclosed_by columns that are NULL or drifted from json_data.
+
+    Unlike the other reference columns, NULL is wrong here: Gramps' place tree
+    starts at the places whose enclosed_by is the empty string, so a place with
+    NULL or a deleted parent vanishes together with everything below it.
+    """
+    rows = conn.execute(
+        "SELECT handle, json_data, enclosed_by FROM place"  # noqa: S608
+    ).fetchall()
+    fixed = 0
+    for handle, jdata, col_val in rows:
+        try:
+            data = json.loads(jdata)
+        except Exception as exc:
+            print(f"  WARN: place/{handle}: JSON parse error: {exc}")
+            continue
+        json_val = _secondaries("place", data)["enclosed_by"]
+        if col_val == json_val:
+            continue
+        fixed += 1
+        if not dry_run:
+            conn.execute(
+                "UPDATE place SET enclosed_by=? WHERE handle=?",  # noqa: S608
+                (json_val, handle),
+            )
+    return len(rows), fixed
+
+
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
@@ -551,6 +583,10 @@ def main() -> None:
             scanned, fixed = repair_citation_secondary_columns(conn, args.dry_run)
             status = "would fix" if args.dry_run else "fixed"
             print(f"  {'citation.cols':12s}: scanned {scanned:5d}  {status} {fixed}")
+            total_fixed += fixed
+            scanned, fixed = repair_place_secondary_columns(conn, args.dry_run)
+            status = "would fix" if args.dry_run else "fixed"
+            print(f"  {'place.cols':12s}: scanned {scanned:5d}  {status} {fixed}")
             total_fixed += fixed
     finally:
         conn.close()

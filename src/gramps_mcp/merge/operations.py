@@ -26,10 +26,9 @@ both from MCP tools and standalone scripts.
 
 import json
 import sqlite3
-import time
-from typing import Any, Dict, List, Optional, Set, Tuple, Union
+from typing import Dict, List, Optional, Set, Tuple, Union
 
-from .._gramps_sqlite import _secondaries
+from .._gramps_rows import row_columns, update_row
 from ..privacy import LocalPrivacy
 from .backlinks import (
     BacklinkMerge,
@@ -87,14 +86,6 @@ def _item_key(item: Union[dict, str]) -> str:
     # Reason: embedded objects have no identity of their own, so only entries
     # that are equal in every property count as duplicates.
     return json.dumps(item, sort_keys=True)
-
-
-def _person_columns(person: dict) -> Dict[str, Any]:
-    """Return the columns of the person table except the handle."""
-    return {
-        "json_data": json.dumps(person, ensure_ascii=False),
-        **_secondaries("person", person),
-    }
 
 
 # ---------------------------------------------------------------------------
@@ -195,8 +186,6 @@ def merge_persons(
     changes.extend(merge_event_indices(wp, lp, event_positions))
     changes.extend(backlinks.changes)
 
-    wp["change"] = int(time.time())
-
     if dry_run:
         return changes
 
@@ -248,12 +237,7 @@ def _commit_merge(
         loser_family_handles: Family handles from loser's family/parent_family lists;
             used for a targeted fetch instead of a full table scan.
     """
-    columns = _person_columns(wp)
-    assignments = ", ".join(f"{name}=?" for name in columns)
-    conn.execute(
-        f"UPDATE person SET {assignments} WHERE handle=?",
-        (*columns.values(), winner_handle),
-    )
+    update_row(conn, "person", winner_handle, wp)
 
     # Only fetch families that actually reference the loser — O(k) not O(N)
     if loser_family_handles:
@@ -299,10 +283,7 @@ def _commit_merge(
                     fam["child_ref_list"] = deduped_refs
                     changed = True
             if changed:
-                conn.execute(
-                    "UPDATE family SET json_data=? WHERE handle=?",
-                    (json.dumps(fam, ensure_ascii=False), row["handle"]),
-                )
+                update_row(conn, "family", row["handle"], fam)
 
     apply_event_merge(conn, event_merge)
     apply_backlink_merge(conn, backlinks, winner_handle)
@@ -367,7 +348,9 @@ def _restore_person(
             f"Split {later} to restore it."
         )
 
-    columns = {"handle": loser_handle, **_person_columns(lp), "gramps_id": loser_id}
+    columns = {
+        "handle": loser_handle, **row_columns("person", lp), "gramps_id": loser_id
+    }
     conn.execute(
         f"INSERT INTO person ({', '.join(columns)}) "
         f"VALUES ({', '.join('?' * len(columns))})",

@@ -24,9 +24,11 @@ from gramps_schema import SCHEMA as _SCHEMA
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 from repair_missing_fields import (  # noqa: E402
+    main,
     repair_citation_secondary_columns,
     repair_event_secondary_columns,
     repair_family_secondary_columns,
+    repair_place_secondary_columns,
 )
 
 
@@ -238,3 +240,67 @@ class TestRepairCitationSecondaryColumns:
         ).fetchone()
         assert row["source_handle"] == "h_stale_source"
         assert fixed == 1
+
+
+class TestRepairPlaceSecondaryColumns:
+    """enclosed_by names the first parent place, or is empty, but never NULL."""
+
+    @pytest.mark.parametrize(
+        "column, parents, expected",
+        [
+            (None, [], ""),
+            ("h_deleted", [], ""),
+            (None, ["h_parent"], "h_parent"),
+            ("", ["h_parent"], "h_parent"),
+            ("h_other", ["h_parent", "h_other"], "h_parent"),
+        ],
+    )
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_wrong_column_fixed_from_json(
+        self, conn, column, parents, expected, dry_run
+    ):
+        _insert_place(conn, column, parents)
+
+        assert repair_place_secondary_columns(conn, dry_run=dry_run) == (1, 1)
+
+        row = conn.execute("SELECT enclosed_by FROM place").fetchone()
+        assert row["enclosed_by"] == (column if dry_run else expected)
+
+    @pytest.mark.parametrize("column, parents", [("", []), ("h_parent", ["h_parent"])])
+    def test_matching_column_not_reported_as_fixed(self, conn, column, parents):
+        _insert_place(conn, column, parents)
+
+        assert repair_place_secondary_columns(conn, dry_run=False) == (1, 0)
+
+    def test_place_without_a_list_and_broken_json(self, conn):
+        _insert_place(conn, None, None)
+        conn.execute("INSERT INTO place (handle, json_data) VALUES ('h_bad', '{')")
+
+        assert repair_place_secondary_columns(conn, dry_run=False) == (2, 1)
+
+    def test_script_repairs_places(self, tmp_path, monkeypatch, capsys):
+        path = tmp_path / "test.db"
+        with sqlite3.connect(path) as file_conn:
+            file_conn.executescript(_SCHEMA)
+            _insert_place(file_conn, None, [])
+        file_conn.close()
+        monkeypatch.setattr(sys, "argv", ["repair_missing_fields.py", str(path)])
+
+        main()
+
+        assert "place.cols" in capsys.readouterr().out
+        file_conn = sqlite3.connect(path)
+        assert file_conn.execute("SELECT enclosed_by FROM place").fetchone() == ("",)
+        file_conn.close()
+
+
+def _insert_place(conn, enclosed_by, parents):
+    data = {"_class": "Place", "handle": "h_place", "gramps_id": "P0001"}
+    if parents is not None:
+        data["placeref_list"] = [{"_class": "PlaceRef", "ref": ref} for ref in parents]
+    conn.execute(
+        "INSERT INTO place (handle,gramps_id,json_data,enclosed_by,change,private) "
+        "VALUES ('h_place','P0001',?,?,0,0)",
+        (json.dumps(data), enclosed_by),
+    )
+    conn.commit()

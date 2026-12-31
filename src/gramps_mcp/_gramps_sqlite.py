@@ -1498,7 +1498,7 @@ def _secondaries(obj_type: str, obj: Dict) -> Dict[str, Any]:
     private = 1 if obj.get("private") else 0
 
     if obj_type == "person":
-        pn = obj.get("primary_name", {})
+        pn = obj.get("primary_name") or {}
         sl = pn.get("surname_list", [])
         return {
             "gramps_id": gid, "gender": obj.get("gender", 2),
@@ -1518,7 +1518,8 @@ def _secondaries(obj_type: str, obj: Dict) -> Dict[str, Any]:
     if obj_type == "event":
         return {
             "gramps_id": gid, "description": obj.get("description", ""),
-            "place": obj.get("place") or None,
+            # Reason: Gramps stores an empty string for an event without a place.
+            "place": obj.get("place"),
             "change": change, "private": private,
         }
     if obj_type == "place":
