@@ -17,7 +17,9 @@
 """
 Sidecar backup file with the undo records of merge_persons.
 
-The file is a JSON list with one record per merge, read by split_person.
+The file is a JSON list with one record per merge, read by split_person. Records
+are appended and stay in the file after a split, so the last record of a person
+is the valid one.
 """
 
 import json
@@ -27,7 +29,7 @@ import stat
 import time
 import uuid
 from contextlib import suppress
-from typing import List, Sequence
+from typing import Dict, List, Sequence
 
 
 class MergeBackupError(Exception):
@@ -48,6 +50,38 @@ def load_backups(backup_file: str) -> List[dict]:
         with open(backup_file, "r", encoding="utf-8") as f:
             return json.load(f)
     return []
+
+
+def newest_records(records: List[dict]) -> Dict[str, dict]:
+    """
+    Return the last record of each deleted person.
+
+    Args:
+        records: All records of the backup file, oldest first.
+
+    Returns:
+        Handle of each loser -> its newest record, whoever the winner was.
+    """
+    # Reason: the order in the file counts, timestamps only have full seconds.
+    return {record["loser_handle"]: record for record in records}
+
+
+def newest_events(records: List[dict]) -> Dict[str, dict]:
+    """
+    Return the last stored version of each deleted event.
+
+    Args:
+        records: All records of the backup file, oldest first.
+
+    Returns:
+        Event handle -> newest event JSON.
+    """
+    # Reason: records of earlier versions contain no events.
+    return {
+        event["handle"]: event
+        for record in records
+        for event in record.get("events") or []
+    }
 
 
 def _write_records(backup_file: str, records: List[dict]) -> None:
