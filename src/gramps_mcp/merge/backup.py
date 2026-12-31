@@ -31,6 +31,8 @@ import uuid
 from contextlib import suppress
 from typing import Dict, List, Sequence
 
+from .locking import CLOSE_OTHER_PROGRAM, is_locked
+
 
 class MergeBackupError(Exception):
     """Raised when the merge backup file cannot be used as needed."""
@@ -258,9 +260,10 @@ def remove_backup(backup_file: str, record: dict, cause: Exception) -> None:
                 _write_records(backup_file, records)
                 return
     except (OSError, ValueError) as e:
+        advice = f" {CLOSE_OTHER_PROGRAM}" if is_locked(cause) else ""
         # Reason: split_person skips a record whose loser still exists.
         raise MergeBackupError(
             f"The merge failed ({cause}) and the database was not changed, but the "
             f"unused record of this merge could not be removed from {backup_file} "
-            f"({e}). It does no harm as long as the person still exists."
+            f"({e}). It does no harm as long as the person still exists.{advice}"
         ) from cause

@@ -539,7 +539,7 @@ class GrampsSqliteDB(GrampsXmlDB):
     This means:
     - No startup delay — nothing is loaded eagerly.
     - Always fresh data — changes made by Gramps Desktop are visible
-      immediately on the next read without calling ``reload_database``.
+      immediately on the next read without reopening the database.
     - Write-through — :meth:`put` writes to SQLite; the next read
       returns the updated data from the DB.
     """
@@ -729,7 +729,8 @@ class GrampsSqliteDB(GrampsXmlDB):
             raise GrampsAPIError(
                 "Cannot write: database is open in read-only mode because "
                 "another process (Gramps Desktop?) holds the lock file. "
-                "Close Gramps Desktop first, then call reload_database."
+                "Close Gramps Desktop first, then call open_database with the "
+                f"path {self._db_path}."
             )
         handle = obj.get("handle") or self.new_handle()
         obj = {**obj, "handle": handle}

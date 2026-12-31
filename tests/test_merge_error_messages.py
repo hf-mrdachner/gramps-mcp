@@ -25,12 +25,15 @@ import json
 import os
 import sqlite3
 import sys
+from contextlib import contextmanager
+from typing import Iterator
 
 import pytest
 
-from gramps_mcp.client import get_client
+from gramps_mcp.client import GrampsAPIError, get_client
 from gramps_mcp.merge.backup import MergeBackupError, load_backups
 from gramps_mcp.merge.operations import merge_persons
+from gramps_mcp.tools.database import open_database_tool
 from gramps_mcp.tools.merge_persons import (
     find_duplicate_persons_tool,
     merge_persons_tool,
@@ -94,6 +97,24 @@ def _use_rollback_journal(connection: sqlite3.Connection) -> None:
     """Switch to the journal mode of Gramps, in which readers block a commit."""
     mode = connection.execute("PRAGMA journal_mode=DELETE").fetchone()[0]
     assert mode == "delete"
+
+
+@contextmanager
+def _backup_in_use_at_commit(conn: sqlite3.Connection, backup) -> Iterator[None]:
+    """Open the new backup file like another program as soon as COMMIT runs."""
+    opened = []
+
+    def open_backup(statement: str) -> None:
+        if statement == "COMMIT":
+            opened.append(open(backup, encoding="utf-8"))
+
+    conn.set_trace_callback(open_backup)
+    try:
+        yield
+    finally:
+        conn.set_trace_callback(None)
+        for file in opened:
+            file.close()
 
 
 def _assert_locked(result) -> None:
@@ -235,7 +256,8 @@ class TestLockedDatabase:
     )
     async def test_lock_file_of_gramps(self, db_path, backup, tool, arguments):
         """Gramps Desktop marks an open tree with a lock file."""
-        (db_path.parent / "lock").write_text("somebody@host", encoding="utf-8")
+        lock_file = db_path.parent / "lock"
+        lock_file.write_text("somebody@host", encoding="utf-8")
         backup.write_text("[]", encoding="utf-8")
 
         text = (await tool(arguments))[0].text
@@ -245,6 +267,44 @@ class TestLockedDatabase:
         assert backup.read_text(encoding="utf-8") == "[]"
         preview = await merge_persons_tool({**MERGE, "dry_run": True})
         assert preview[0].text.startswith("Would merge")
+
+        assert f"call open_database with the path {db_path} " in text
+        lock_file.unlink()
+        await open_database_tool({"path": str(db_path)})
+        assert (await merge_persons_tool(MERGE))[0].text.startswith("Merged")
+        assert "Restored: 1/1" in (await split_person_tool(SPLIT))[0].text
+
+    async def test_other_read_only_messages(self, db_path):
+        """Opening and writing name a tool that exists, too."""
+        (db_path.parent / "lock").write_text("somebody@host", encoding="utf-8")
+        advice = f"call open_database with the path {db_path}"
+
+        opened = await open_database_tool({"path": str(db_path)})
+
+        assert advice in opened[0].text
+        with pytest.raises(GrampsAPIError) as error:
+            get_client()._db.put("note", {"handle": "h_new"})
+        assert advice in str(error.value)
+
+    @pytest.mark.skipif(
+        sys.platform != "win32", reason="only Windows refuses to replace an open file"
+    )
+    async def test_record_that_cannot_be_removed(self, conn, other, backup):
+        """The advice for a lock is given even if the cleanup fails as well."""
+        _use_rollback_journal(conn)
+        before = _dump(conn)
+        other.execute("BEGIN")
+        other.execute("SELECT * FROM person").fetchone()
+
+        with _backup_in_use_at_commit(conn, backup):
+            text = (await merge_persons_tool(MERGE))[0].text
+
+        assert "Nothing was changed" not in text
+        assert "database was not changed" in text
+        assert str(backup) in text
+        assert "Close the program that uses the database, e.g. Gramps Desktop" in text
+        other.execute("ROLLBACK")
+        assert _dump(conn) == before
 
 
 class TestOtherErrors:
@@ -287,15 +347,8 @@ class TestOtherErrors:
         """The message does not claim that the backup file is unchanged."""
         conn.executescript(COMMIT_FAILS)
         before = _dump(conn)
-        opened = []
 
-        def open_backup(statement: str) -> None:
-            """Open the new backup file like another program when COMMIT runs."""
-            if statement == "COMMIT":
-                opened.append(open(backup, encoding="utf-8"))
-
-        conn.set_trace_callback(open_backup)
-        try:
+        with _backup_in_use_at_commit(conn, backup):
             with pytest.raises(MergeBackupError) as error:
                 merge_persons(
                     conn,
@@ -304,16 +357,13 @@ class TestOtherErrors:
                     dry_run=False,
                     backup_file=str(backup),
                 )
-        finally:
-            conn.set_trace_callback(None)
-            for file in opened:
-                file.close()
 
         text = str(error.value)
         assert "Nothing was changed" not in text
         assert "database was not changed" in text
         assert str(backup) in text
         assert "FOREIGN KEY" in text
+        assert "Gramps Desktop" not in text
         assert _dump(conn) == before
         assert len(load_backups(str(backup))) == 1
         assert os.listdir(backup.parent).count(backup.name) == 1

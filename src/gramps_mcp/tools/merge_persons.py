@@ -32,6 +32,7 @@ from mcp.types import TextContent
 from ..client import GrampsAPIError, get_client
 from ..merge.backup import MergeBackupError
 from ..merge.detect import find_duplicate_persons
+from ..merge.locking import CLOSE_OTHER_PROGRAM, is_locked
 from ..merge.operations import SelfMergeError
 from ..merge.operations import merge_persons as _merge_persons
 from ..merge.operations import split_person as _split_person
@@ -54,26 +55,6 @@ _EXPECTED_ERRORS = (
 )
 
 
-def _is_locked(error: BaseException) -> bool:
-    """
-    Check whether another program holds a lock on the database.
-
-    Args:
-        error: Error of the database or of opening it.
-
-    Returns:
-        False for every other error.
-    """
-    # Reason: get_client() wraps the error of a database it cannot open.
-    source = error.__cause__ if isinstance(error, GrampsAPIError) else error
-    # Reason: the error code needs Python 3.11 and is the same for a commit that
-    # an unfinished statement of our own connection blocks.
-    return (
-        isinstance(source, sqlite3.OperationalError)
-        and str(source) == "database is locked"
-    )
-
-
 def _error_response(error: Exception) -> List[TextContent]:
     """
     Explain an expected failure of a merge tool.
@@ -90,10 +71,11 @@ def _error_response(error: Exception) -> List[TextContent]:
         sqlite3.OperationalError: The given error, if it is not about a lock.
     """
     text = str(error)
-    if _is_locked(error):
+    # Reason: get_client() wraps the error of a database it cannot open.
+    if is_locked(error.__cause__ if isinstance(error, GrampsAPIError) else error):
         text = (
             "Nothing was changed: the database is locked by another program. "
-            "Close the program that uses it, e.g. Gramps Desktop, then try again."
+            f"{CLOSE_OTHER_PROGRAM}"
         )
     elif isinstance(error, sqlite3.OperationalError):
         raise error
@@ -119,7 +101,8 @@ def _require_writable(client) -> None:
         raise GrampsAPIError(
             "Nothing was changed: the database is open in read-only mode because "
             "another program, e.g. Gramps Desktop, holds its lock file. Close that "
-            "program, then call reload_database and try again."
+            f"program, call open_database with the path {client._db_path} and try "
+            "again."
         )
 
 
