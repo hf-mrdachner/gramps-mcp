@@ -19,9 +19,9 @@ Database lifecycle MCP tools.
 
 Provides three tools for managing the active Gramps database connection:
 
-- ``open_database``   — open (or switch to) a database file
-- ``close_database``  — release the connection so Gramps Desktop can use it
-- ``reload_database`` — re-read the database after Gramps Desktop made changes
+- ``list_databases`` — list the Gramps databases on this machine
+- ``open_database``  — open, reopen or switch to a database file
+- ``close_database`` — release the connection so Gramps Desktop can use it
 """
 
 import logging
@@ -129,7 +129,8 @@ async def open_database_tool(arguments: Dict) -> List[TextContent]:
             lines.append(
                 f"\n⚠️  Database locked by {locked_by} (Gramps Desktop open?).\n"
                 "Opened in READ-ONLY mode — writes are disabled.\n"
-                "Close Gramps Desktop and call reload_database to enable writes."
+                "To enable writes, close Gramps Desktop, then "
+                f"call open_database with the path {path}."
             )
         lines.append(f"\nRecord counts:\n{_db_summary(client)}")
         return [TextContent(type="text", text="\n".join(lines))]
@@ -145,8 +146,8 @@ async def close_database_tool(arguments: Dict) -> List[TextContent]:
     Close the current database connection and release any file locks.
 
     Call this before opening the database in Gramps Desktop to avoid
-    conflicting SQLite locks.  The path is remembered so
-    ``reload_database`` can reopen it afterwards.
+    conflicting SQLite locks.  Call ``open_database`` with the path to
+    reopen it afterwards.
 
     Args:
         arguments: Not used.

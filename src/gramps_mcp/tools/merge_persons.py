@@ -24,6 +24,7 @@ XML/gpkg read-only backends.
 
 import logging
 import os
+import sqlite3
 from typing import Dict, List
 
 from mcp.types import TextContent
@@ -31,6 +32,7 @@ from mcp.types import TextContent
 from ..client import GrampsAPIError, get_client
 from ..merge.backup import MergeBackupError
 from ..merge.detect import find_duplicate_persons
+from ..merge.locking import CLOSE_OTHER_PROGRAM, is_locked
 from ..merge.operations import SelfMergeError
 from ..merge.operations import merge_persons as _merge_persons
 from ..merge.operations import split_person as _split_person
@@ -42,6 +44,66 @@ from ..models.parameters.merge_params import (
 from ..privacy import LIVING, LocalPrivacy, is_privacy_mode
 
 logger = logging.getLogger(__name__)
+
+# Failures that _error_response() explains to the user
+_EXPECTED_ERRORS = (
+    GrampsAPIError,
+    MergeBackupError,
+    SelfMergeError,
+    sqlite3.OperationalError,
+    UnicodeEncodeError,
+)
+
+
+def _error_response(error: Exception) -> List[TextContent]:
+    """
+    Explain an expected failure of a merge tool.
+
+    Only for errors after which the transaction was rolled back.
+
+    Args:
+        error: One of _EXPECTED_ERRORS.
+
+    Returns:
+        Error message for the user.
+
+    Raises:
+        sqlite3.OperationalError: The given error, if it is not about a lock.
+    """
+    text = str(error)
+    # Reason: get_client() wraps the error of a database it cannot open.
+    if is_locked(error.__cause__ if isinstance(error, GrampsAPIError) else error):
+        text = (
+            "Nothing was changed: the database is locked by another program. "
+            f"{CLOSE_OTHER_PROGRAM}"
+        )
+    elif isinstance(error, sqlite3.OperationalError):
+        raise error
+    elif isinstance(error, UnicodeEncodeError):
+        text = (
+            "Nothing was changed: one of the records contains text that cannot be "
+            f"stored as UTF-8 ({error}). Correct the text, then try again."
+        )
+    return [TextContent(type="text", text=f"Error: {text}")]
+
+
+def _require_writable(client) -> None:
+    """
+    Refuse to write if Gramps had the database open when it was opened here.
+
+    Args:
+        client: Active GrampsSqliteClient.
+
+    Raises:
+        GrampsAPIError: If the database is open in read-only mode.
+    """
+    if client._db._read_only:
+        raise GrampsAPIError(
+            "Nothing was changed: the database is open in read-only mode because "
+            "another program, e.g. Gramps Desktop, holds its lock file. Close that "
+            f"program, call open_database with the path {client._db_path} and try "
+            "again."
+        )
 
 
 def _get_sqlite_conn(client):
@@ -90,8 +152,8 @@ async def find_duplicate_persons_tool(arguments: Dict) -> List[TextContent]:
     Only available with the SQLite backend.
     """
     params = FindDuplicatesParams(**arguments)
-    client = get_client()
     try:
+        client = get_client()
         conn = _get_sqlite_conn(client)
         candidates = find_duplicate_persons(
             conn, limit=params.limit, min_score=params.min_score
@@ -135,8 +197,8 @@ async def find_duplicate_persons_tool(arguments: Dict) -> List[TextContent]:
         )
         return [TextContent(type="text", text="\n".join(lines))]
 
-    except GrampsAPIError as e:
-        return [TextContent(type="text", text=f"Error: {e}")]
+    except _EXPECTED_ERRORS as e:
+        return _error_response(e)
     finally:
         pass  # SQLite singleton — do not close
 
@@ -160,8 +222,8 @@ async def merge_persons_tool(arguments: Dict) -> List[TextContent]:
     Only available with the SQLite backend.
     """
     params = MergePersonsParams(**arguments)
-    client = get_client()
     try:
+        client = get_client()
         conn = _get_sqlite_conn(client)
 
         wrow = conn.execute(
@@ -176,6 +238,8 @@ async def merge_persons_tool(arguments: Dict) -> List[TextContent]:
         if lrow is None:
             return [TextContent(type="text", text=f"Person not found: {params.loser_id}")]
 
+        if not params.dry_run:
+            _require_writable(client)
         backup = _backup_file(client) if not params.dry_run else None
         changes = _merge_persons(
             conn,
@@ -201,8 +265,8 @@ async def merge_persons_tool(arguments: Dict) -> List[TextContent]:
             )
         return [TextContent(type="text", text="\n".join(lines))]
 
-    except (GrampsAPIError, MergeBackupError, SelfMergeError) as e:
-        return [TextContent(type="text", text=f"Error: {e}")]
+    except _EXPECTED_ERRORS as e:
+        return _error_response(e)
     finally:
         pass  # SQLite singleton — do not close
 
@@ -220,8 +284,8 @@ async def split_person_tool(arguments: Dict) -> List[TextContent]:
     call with dry_run=False.
     """
     params = SplitPersonParams(**arguments)
-    client = get_client()
     try:
+        client = get_client()
         conn = _get_sqlite_conn(client)
         backup = _backup_file(client)
 
@@ -235,13 +299,14 @@ async def split_person_tool(arguments: Dict) -> List[TextContent]:
                 ),
             )]
 
+        _require_writable(client)
         messages = _split_person(conn, params.gramps_id, backup)
         return [TextContent(
             type="text",
             text="\n".join(messages) or f"Split completed for {params.gramps_id}.",
         )]
 
-    except GrampsAPIError as e:
-        return [TextContent(type="text", text=f"Error: {e}")]
+    except _EXPECTED_ERRORS as e:
+        return _error_response(e)
     finally:
         pass  # SQLite singleton — do not close
