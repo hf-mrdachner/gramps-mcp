@@ -34,8 +34,10 @@ from ..handlers.family_detail_handler import format_family_detail
 from ..handlers.person_detail_handler import format_person_detail
 from ..handlers.place_handler import format_place
 from ..handlers.url_utils import url_description
+from ..merge.event_records import plan_event_records
 from ..models.api_calls import ApiCalls
 from ..privacy import LIVING, PrivacyFilter, nested_handles
+from ._record_merge import run_record_merge, with_merge_client
 from .search_basic import with_client
 
 logger = logging.getLogger(__name__)
@@ -633,163 +635,19 @@ async def merge_places_tool(client, arguments: Dict) -> List[TextContent]:
         return _format_error_response(e, "merge places")
 
 
-@with_client
+@with_merge_client
 async def merge_events_tool(client, arguments: Dict) -> List[TextContent]:
     """
     Merge a duplicate event (loser) into a canonical event (winner).
-    Transfers citations, notes, media and attributes from loser to winner.
-    Removes loser from all person and family event_ref_lists, then deletes loser.
-    dry_run=True by default.
+
+    Persons, families and links in notes that refer to the loser follow to the
+    winner. The winner takes over everything it lacks; where both have different
+    values, it keeps its own, and those of the loser are reported as dropped.
+    dry_run=True by default. Only available with the SQLite backend.
     """
-    try:
-        winner_id = arguments.get("winner_id")
-        loser_id = arguments.get("loser_id")
-        dry_run = arguments.get("dry_run", True)
-
-        if not winner_id or not loser_id:
-            raise ValueError("winner_id and loser_id are required")
-
-        settings = get_settings()
-        tree_id = settings.gramps_tree_id
-        privacy = PrivacyFilter(client, tree_id)
-
-        winners = await client.make_api_call(
-            ApiCalls.GET_EVENTS,
-            tree_id=tree_id,
-            params={"gramps_id": winner_id, "pagesize": 1},
-        )
-        losers = await client.make_api_call(
-            ApiCalls.GET_EVENTS,
-            tree_id=tree_id,
-            params={"gramps_id": loser_id, "pagesize": 1},
-        )
-        if not winners:
-            return [TextContent(type="text", text=f"Winner {winner_id} nicht gefunden")]
-        if not losers:
-            return [TextContent(type="text", text=f"Loser {loser_id} nicht gefunden")]
-
-        winner = winners[0]
-        loser = losers[0]
-        winner_handle = winner["handle"]
-        loser_handle = loser["handle"]
-
-        if winner_handle == loser_handle:
-            return [TextContent(type="text", text="Winner und Loser sind identisch.")]
-
-        def _merge_unique(winner_lst: list, loser_lst: list) -> list:
-            """Append loser items not already in winner (by handle/identity)."""
-
-            def _key(i):
-                return (i.get("ref") if isinstance(i, dict) else i) or str(i)
-
-            existing = {_key(i) for i in winner_lst}
-            return winner_lst + [i for i in loser_lst if _key(i) not in existing]
-
-        # Merge citations, notes, media, attributes from loser (no duplicates)
-        merged_cits = winner.get("citation_list", []) + [
-            c
-            for c in loser.get("citation_list", [])
-            if c not in winner.get("citation_list", [])
-        ]
-        merged_notes = _merge_unique(
-            winner.get("note_list", []), loser.get("note_list", [])
-        )
-        merged_media = _merge_unique(
-            winner.get("media_list", []), loser.get("media_list", [])
-        )
-        merged_attrs = _merge_unique(
-            winner.get("attribute_list", []), loser.get("attribute_list", [])
-        )
-
-        def _has_event_ref(obj: dict) -> bool:
-            return any(
-                (r.get("ref", "") if isinstance(r, dict) else r) == loser_handle
-                for r in obj.get("event_ref_list", [])
-            )
-
-        # Find persons and families with loser event
-        all_persons = await client.make_api_call(
-            ApiCalls.GET_PEOPLE, tree_id=tree_id, params={"pagesize": 99999}
-        )
-        all_families = await client.make_api_call(
-            ApiCalls.GET_FAMILIES, tree_id=tree_id, params={"pagesize": 99999}
-        )
-        affected_persons = [p for p in all_persons if _has_event_ref(p)]
-        affected_families = [f for f in all_families if _has_event_ref(f)]
-
-        prefix = "[DRY RUN] " if dry_run else ""
-        winner_date = format_date((await privacy.event(winner)).get("date", {}))
-        loser_date = format_date((await privacy.event(loser)).get("date", {}))
-        loser_cits = loser.get("citation_list", [])
-        winner_cits = winner.get("citation_list", [])
-        lines = [
-            f"{prefix}merge_events: {loser_id} ({loser_date}) → {winner_id} ({winner_date})",
-            f"Citations: {len(winner_cits)} + {len(loser_cits)} → {len(merged_cits)}",
-            f"Personen betroffen: {len(affected_persons)}, Familien betroffen: {len(affected_families)}",
-            "",
-        ]
-        for p in affected_persons:
-            name = await privacy.name(p)
-            lines.append(
-                f"* Person: {name} ({p.get('gramps_id', '?')})"
-            )
-        for f in affected_families:
-            lines.append(f"* Familie ({f.get('gramps_id', '?')})")
-
-        if not dry_run:
-            # Update winner: merge citations, notes, media, attributes
-            await client.make_api_call(
-                ApiCalls.PUT_EVENT,
-                tree_id=tree_id,
-                handle=winner_handle,
-                params={
-                    "handle": winner_handle,
-                    "citation_list": merged_cits,
-                    "note_list": merged_notes,
-                    "media_list": merged_media,
-                    "attribute_list": merged_attrs,
-                },
-            )
-            # Remove loser from each person's event_ref_list
-            for person in affected_persons:
-                new_refs = [
-                    r
-                    for r in person.get("event_ref_list", [])
-                    if (r.get("ref", "") if isinstance(r, dict) else r) != loser_handle
-                ]
-                await client.make_api_call(
-                    ApiCalls.PUT_PERSON,
-                    tree_id=tree_id,
-                    handle=person["handle"],
-                    params={"handle": person["handle"], "event_ref_list": new_refs},
-                )
-            # Remove loser from each family's event_ref_list
-            for family in affected_families:
-                new_refs = [
-                    r
-                    for r in family.get("event_ref_list", [])
-                    if (r.get("ref", "") if isinstance(r, dict) else r) != loser_handle
-                ]
-                await client.make_api_call(
-                    ApiCalls.PUT_FAMILY,
-                    tree_id=tree_id,
-                    handle=family["handle"],
-                    params={"handle": family["handle"], "event_ref_list": new_refs},
-                )
-            # Delete loser event
-            await client.make_api_call(
-                ApiCalls.DELETE_EVENT, tree_id=tree_id, handle=loser_handle
-            )
-            lines.append(
-                f"\nFertig. {loser_id} gelöscht, Citations/Notes/Media gesichert."
-            )
-        else:
-            lines.append("\nRe-run mit dry_run=False um anzuwenden.")
-
-        return [TextContent(type="text", text="\n".join(lines))]
-
-    except Exception as e:
-        return _format_error_response(e, "merge events")
+    return run_record_merge(
+        client, arguments, "event", "merge_events", plan_event_records
+    )
 
 
 @with_client

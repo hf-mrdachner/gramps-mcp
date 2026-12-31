@@ -242,7 +242,7 @@ class MergeEventsParams(BaseModel):
     winner_id: str = Field(..., description="Gramps event ID to keep (e.g. 'E0001')")
     loser_id: str = Field(
         ...,
-        description="Gramps event ID to absorb; its citations are transferred to winner",
+        description="Gramps event ID to absorb into winner; it is deleted",
     )
     dry_run: bool = Field(
         True, description="If True (default), show planned changes without writing"
@@ -559,9 +559,11 @@ TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
     "merge_events": {
         "description": (
             "Merge a duplicate event (loser) into a canonical event (winner). "
-            "Transfers all citations from loser to winner (no data loss), "
-            "removes loser from all person event_ref_lists, then deletes loser. "
-            "dry_run=True (default) shows planned changes without writing."
+            "Persons, families and note links that refer to the loser follow to the "
+            "winner. The winner takes over citations, notes, media, attributes, tags "
+            "and empty fields; different values of the loser are dropped and listed. "
+            "dry_run=True (default) shows planned changes without writing. "
+            "SQLite backend only."
         ),
         "schema": MergeEventsParams,
         "handler": merge_events_tool,
