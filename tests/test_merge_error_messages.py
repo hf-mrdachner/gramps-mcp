@@ -170,6 +170,19 @@ class TestSplitWithDamagedBackup:
         assert str(backup) in text
 
 
+async def test_merge_with_damaged_note(conn):
+    """A note that links to the loser but cannot be read is named."""
+    conn.execute(
+        "INSERT INTO note (handle, gramps_id, json_data) VALUES ('n1', 'N1', ?)",
+        ('{"x": "gramps://Person/handle/h_pe_jane"',),
+    )
+    conn.commit()
+    before = _dump(conn)
+    text = (await merge_persons_tool(MERGE))[0].text
+    assert text.startswith("Error: Nothing was changed: the data of note N1 is damaged")
+    assert _dump(conn) == before
+
+
 class TestLockedDatabase:
     """A lock held by another program is explained and leaves no trace."""
 

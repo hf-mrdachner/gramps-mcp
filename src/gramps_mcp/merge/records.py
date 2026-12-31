@@ -25,7 +25,7 @@ the loser is decided by a planning function per type, e.g. plan_event_records().
 import json
 import sqlite3
 from dataclasses import dataclass, field
-from typing import Callable, Dict, Iterator, List, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
 from .._gramps_rows import update_row
 from .locking import write_lock
@@ -68,7 +68,7 @@ class RecordMerge:
 Planner = Callable[[sqlite3.Connection, dict, dict], RecordMerge]
 
 
-def _parse(row: sqlite3.Row, table: str) -> dict:
+def parse_record(row: sqlite3.Row, table: str) -> dict:
     """
     Return the JSON of a row, with the handle and Gramps ID of its columns.
 
@@ -125,7 +125,28 @@ def _find_record(
             f"Nothing was changed: {len(rows)} records in the {table} table have "
             f"the ID {gramps_id}. Change one of the IDs in Gramps first."
         )
-    return _parse(rows[0], table)
+    return parse_record(rows[0], table)
+
+
+def load_record(conn: sqlite3.Connection, table: str, handle: str) -> Optional[dict]:
+    """
+    Load the record with a handle.
+
+    Args:
+        conn: SQLite connection.
+        table: Table to search.
+        handle: Handle of the record.
+
+    Returns:
+        Gramps JSON dict, or None if there is no such record.
+
+    Raises:
+        RecordMergeError: If the record is damaged.
+    """
+    row = conn.execute(
+        f"SELECT handle, gramps_id, json_data FROM {table} WHERE handle=?", (handle,)
+    ).fetchone()
+    return parse_record(row, table) if row else None
 
 
 def records_mentioning(
@@ -153,7 +174,7 @@ def records_mentioning(
         "WHERE instr(json_data, ?)",
         (f'"{handle}"',),
     ):
-        yield row["handle"], _parse(row, table)
+        yield row["handle"], parse_record(row, table)
 
 
 def merge_records(

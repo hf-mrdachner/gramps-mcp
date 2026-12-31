@@ -26,11 +26,10 @@ from copy import deepcopy
 from typing import Any, List, Tuple
 
 from .details import (
-    append_to_list,
     combine_details,
-    get_entries,
     get_list,
     merge_references,
+    merge_tags,
     type_key,
 )
 
@@ -141,10 +140,5 @@ def combine_events(event: dict, other: dict, missing: List[str]) -> List[str]:
     for name in missing:
         event[name] = deepcopy(other[name])
     changes += combine_details(event, other)
-    own_tags = set(get_list(event, "tag_list"))
-    tags = [t for t in get_entries(other, "tag_list") if t not in own_tags]
-    for tag in dict.fromkeys(tags):
-        append_to_list(event, "tag_list", tag)
-    if tags:
-        changes.append(f"+{len(set(tags))} tag_list")
+    changes += merge_tags(event, other)
     return changes + merge_references(event, other, "media_list")[0]
