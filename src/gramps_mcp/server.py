@@ -575,8 +575,11 @@ TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
     "merge_citations": {
         "description": (
             "Merge a duplicate citation (loser) into a canonical citation (winner). "
-            "Redirects all event citation references from loser to winner, then deletes loser. "
-            "dry_run=True (default) shows planned changes without writing."
+            "Everything that cites the loser, also names, attributes and other nested "
+            "data, and note links follow to the winner. The winner takes over notes, "
+            "media, attributes, tags and empty fields; different values of the loser, "
+            "also a different source, are dropped and listed. dry_run=True (default) "
+            "shows planned changes without writing. SQLite backend only."
         ),
         "schema": MergeCitationsParams,
         "handler": merge_citations_tool,

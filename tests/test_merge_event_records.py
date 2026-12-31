@@ -284,6 +284,7 @@ class TestEventData:
         for number, name in ((1, "Kassel"), (2, "Berlin")):
             place = {"handle": f"p{number}", "gramps_id": f"P{number}"}
             place.update(name={"value": name}, change=0, private=False)
+            place.update(title="", long="", lat="", code="", placeref_list=[])
             _store(conn, "place", place)
         loser = _event("e2", "E2", BAPTISM, 1851, "p2")
         _add_events(conn, {"description": "own"}, {**loser, "description": "other"})

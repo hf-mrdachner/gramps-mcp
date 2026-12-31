@@ -25,70 +25,18 @@ each different value of the loser is reported as dropped.
 import json
 import sqlite3
 from copy import deepcopy
-from typing import Any, List, Tuple
+from typing import List, Tuple
 
 from .._gramps_sqlite import _type_str
-from ..handlers.date_handler import format_date
 from ..privacy import LIVING, LocalPrivacy, is_privacy_mode, redact_event
 from .backlinks import move_note_links
 from .details import get_entries, get_list, ref_target, replace_reference, type_key
-from .event_details import _date_state, combine_events, compare_events
+from .event_details import combine_events, compare_records, date_text
 from .records import RecordMerge, records_mentioning
 
 # Index field of a person -> type of the event it points to
 _INDEX_TYPES = {"birth_ref_index": 12, "death_ref_index": 13}
-_UNKNOWN_TYPES = (None, "", -1, (0, ""))
 _ROLE_PRIMARY = 1
-
-
-def _is_unset(name: str, value: Any) -> bool:
-    """
-    Check whether a type or date says nothing about the event.
-
-    Args:
-        name: Field of the event.
-        value: Value of the field.
-
-    Returns:
-        True if it is not set, always False for other fields.
-    """
-    if name == "type":
-        return type_key(value) in _UNKNOWN_TYPES
-    if name == "date":
-        return not (value or {}).get("text") and not any(_date_state({"date": value}))
-    return False
-
-
-def _compare(event: dict, other: dict) -> Tuple[List[str], List[str]]:
-    """
-    Compare two events that may differ in every field.
-
-    Args:
-        event: Event JSON to keep.
-        other: Event JSON to drop.
-
-    Returns:
-        Tuple of the fields that contradict each other, and the fields that
-        only the other event has.
-    """
-    # Reason: compare_events() expects the same type and date, so it takes an
-    # unknown one for a contradiction.
-    conflicts, missing = compare_events(event, other)
-    for name in list(conflicts):
-        if _is_unset(name, other.get(name)):
-            conflicts.remove(name)
-        elif _is_unset(name, event.get(name)):
-            conflicts.remove(name)
-            missing.append(name)
-    return conflicts, missing
-
-
-def _date_text(event: dict) -> str:
-    """Return the formatted date of an event, also if it has null values."""
-    date = event.get("date") or {}
-    values = [value or 0 for value in get_list(date, "dateval")]
-    numbers = {name: date.get(name) or 0 for name in ("modifier", "quality")}
-    return format_date({**date, **numbers, "dateval": values})
 
 
 def _value_text(conn: sqlite3.Connection, name: str, event: dict) -> str:
@@ -105,7 +53,7 @@ def _value_text(conn: sqlite3.Connection, name: str, event: dict) -> str:
     """
     value = event.get(name)
     if name == "date":
-        return _date_text(event)
+        return date_text(event)
     if event.get("living") and name != "type":
         return LIVING
     if name == "type":
@@ -246,12 +194,12 @@ def plan_event_records(
     old, new = loser["handle"], winner["handle"]
     shown = _for_display(conn, [winner, loser])
     merge = RecordMerge(
-        f"{loser['gramps_id']} ({_date_text(shown[1])}) → "
-        f"{winner['gramps_id']} ({_date_text(shown[0])})"
+        f"{loser['gramps_id']} ({date_text(shown[1])}) → "
+        f"{winner['gramps_id']} ({date_text(shown[0])})"
     )
 
     event = deepcopy(winner)
-    conflicts, missing = _compare(winner, loser)
+    conflicts, missing = compare_records(winner, loser)
     changes = combine_events(event, loser, missing)
     if event != winner:
         merge.update("event", new, event)

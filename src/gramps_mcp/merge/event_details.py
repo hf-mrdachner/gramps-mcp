@@ -15,16 +15,18 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 """
-Comparing and combining two events that may be the same.
+Comparing and combining two events, or two citations, that may be the same.
 
 As Event.merge() in gramps.gen.lib, this combines notes, citations, media,
 attributes, tags and privacy. Gramps drops the other event's description and
 date; here an empty value is filled, and a different one is a contradiction.
+Citations have the same combined fields as events.
 """
 
 from copy import deepcopy
 from typing import Any, List, Tuple
 
+from ..handlers.date_handler import format_date
 from .details import (
     combine_details,
     get_list,
@@ -39,6 +41,7 @@ _NO_CONFLICT = frozenset(
     "_class handle gramps_id change private citation_list note_list "
     "attribute_list media_list tag_list".split()
 )
+_UNKNOWN_TYPES = (None, "", -1, (0, ""))
 _DATE_NUMBERS = ("calendar", "modifier", "quality", "newyear")
 
 
@@ -124,14 +127,73 @@ def compare_events(event: dict, other: dict) -> Tuple[List[str], List[str]]:
     return conflicts, missing
 
 
-def combine_events(event: dict, other: dict, missing: List[str]) -> List[str]:
+def _is_unset(name: str, value: Any) -> bool:
     """
-    Add everything another event holds to an event.
+    Check whether a type or date says nothing about the record.
 
     Args:
-        event: Event JSON, modified in place.
-        other: Event JSON that is going to be deleted; not modified.
-        missing: Fields only the other event has, from compare_events().
+        name: Field of the event or citation.
+        value: Value of the field.
+
+    Returns:
+        True if it is not set, always False for other fields.
+    """
+    if name == "type":
+        return type_key(value) in _UNKNOWN_TYPES
+    if name == "date":
+        return not (value or {}).get("text") and not any(_date_state({"date": value}))
+    return False
+
+
+def compare_records(event: dict, other: dict) -> Tuple[List[str], List[str]]:
+    """
+    Compare two events or two citations that may differ in every field.
+
+    Args:
+        event: Event or citation JSON to keep.
+        other: Event or citation JSON to drop.
+
+    Returns:
+        Tuple of the fields that contradict each other, and the fields that
+        only the other one has.
+    """
+    # Reason: compare_events() expects the same type and date, so it takes an
+    # unknown one for a contradiction.
+    conflicts, missing = compare_events(event, other)
+    for name in list(conflicts):
+        if _is_unset(name, other.get(name)):
+            conflicts.remove(name)
+        elif _is_unset(name, event.get(name)):
+            conflicts.remove(name)
+            missing.append(name)
+    return conflicts, missing
+
+
+def date_text(event: dict) -> str:
+    """
+    Return the formatted date of an event or citation.
+
+    Args:
+        event: Event or citation JSON; its date may have null values.
+
+    Returns:
+        Text for the user.
+    """
+    date = event.get("date") or {}
+    values = [value or 0 for value in get_list(date, "dateval")]
+    numbers = {name: date.get(name) or 0 for name in ("modifier", "quality")}
+    return format_date({**date, **numbers, "dateval": values})
+
+
+def combine_events(event: dict, other: dict, missing: List[str]) -> List[str]:
+    """
+    Add everything another event or citation holds to one of the same type.
+
+    Args:
+        event: Event or citation JSON, modified in place.
+        other: JSON that is going to be deleted; not modified.
+        missing: Fields only the other one has, from compare_events() or
+            compare_records().
 
     Returns:
         Descriptions of the changes.
