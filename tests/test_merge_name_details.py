@@ -284,3 +284,24 @@ def test_merge_after_split_adds_names_once(tmp_path, winner_suffix):
     second = _winner(conn)
     assert second["primary_name"] == after_first["primary_name"]
     assert second["alternate_names"] == after_first["alternate_names"]
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [{}, {"first_name": None}, {"surname_list": [_surname(None)]}],
+    ids=["missing", "null", "null_surname"],
+)
+def test_winner_without_first_name_or_surname(parts):
+    """The real merge accepts every winner's name that the dry run accepts."""
+    winner_name = _meyer()
+    del winner_name["first_name"]
+    winner_name.update(parts)
+    conn = _make_db(winner_name, _meyer())
+
+    assert _merge(conn) == ["added alternate name"]
+    assert _winner(conn)["primary_name"] == winner_name
+    row = conn.execute(
+        "SELECT given_name, surname FROM person WHERE handle='h_w'"
+    ).fetchone()
+    surname = winner_name["surname_list"][0]["surname"] or ""
+    assert tuple(row) == ("", surname)

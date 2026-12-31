@@ -232,15 +232,14 @@ class TestWinner:
             {("Citation", "c_w")},
             {("Note", "n1"), ("Note", "n_name"), ("Note", "n_stale")},
         )
+        expected = {("Citation", "c_w"), ("Note", "n1"), ("Note", "n_name")}
         _merge(conn, backup)
+        # Reason: the split rebuilds the rows, too, and would hide stale ones.
+        assert _rows(conn, "h_w") == expected
 
         split_person(conn, "I_W", backup)
 
-        assert _rows(conn, "h_w") == {
-            ("Citation", "c_w"),
-            ("Note", "n1"),
-            ("Note", "n_name"),
-        }
+        assert _rows(conn, "h_w") == expected
         assert _rows(conn, "h_l") == {("Note", "n1"), ("Note", "n_name")}
 
     def test_winner_edited_between_merge_and_split(self, backup):

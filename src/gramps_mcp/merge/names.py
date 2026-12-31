@@ -93,7 +93,7 @@ def primary_surname(name: dict) -> str:
         Surname string, or empty string if absent.
     """
     surnames = get_list(name, "surname_list")
-    return surnames[0].get("surname", "") if surnames else ""
+    return (surnames[0].get("surname") or "") if surnames else ""
 
 
 def _text_key(text: Any) -> str:

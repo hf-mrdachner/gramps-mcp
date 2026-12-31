@@ -218,7 +218,7 @@ def _commit_merge(
     conn.execute(
         "UPDATE person SET json_data=?, given_name=?, surname=? WHERE handle=?",
         (json.dumps(wp, ensure_ascii=False),
-         wp["primary_name"]["first_name"],
+         wp["primary_name"].get("first_name") or "",
          _primary_surname(wp["primary_name"]),
          winner_handle),
     )
