@@ -14,6 +14,7 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
+from gramps_schema import column_mismatches
 from synthetic_tree import write_synthetic_tree
 
 REPO_ROOT = Path(__file__).parent.parent
@@ -26,12 +27,26 @@ DATA_FILE = re.compile(
 )
 
 
+TABLES = (
+    "person",
+    "family",
+    "event",
+    "place",
+    "source",
+    "citation",
+    "note",
+    "media",
+    "repository",
+)
+
+
 @pytest.fixture(scope="module")
 def tree(tmp_path_factory):
     """Open a freshly generated fictional database."""
     path = tmp_path_factory.mktemp("synthetic") / "sqlite.db"
     write_synthetic_tree(path)
     connection = sqlite3.connect(path)
+    connection.row_factory = sqlite3.Row
     yield connection
     connection.close()
 
@@ -46,6 +61,13 @@ def test_is_large_enough_to_cover_several_generations(tree):
     """The tree has more than a couple of hand-written records."""
     assert tree.execute("SELECT COUNT(*) FROM person").fetchone()[0] >= 30
     assert tree.execute("SELECT COUNT(*) FROM family").fetchone()[0] >= 8
+
+
+@pytest.mark.parametrize("table", TABLES)
+def test_columns_match_the_json(tree, table):
+    """All columns are filled as Gramps would fill them."""
+    assert tree.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+    assert column_mismatches(tree, table) == []
 
 
 def test_generation_is_reproducible(tmp_path):

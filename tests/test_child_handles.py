@@ -13,34 +13,9 @@ import json
 import sqlite3
 
 import pytest
+from gramps_schema import SCHEMA as _FAMILY_SCHEMA
 
 from gramps_mcp._gramps_sqlite import GrampsSqliteDB, _merge_into
-
-# ---------------------------------------------------------------------------
-# Minimal schema — only the family table is needed here
-# ---------------------------------------------------------------------------
-
-_FAMILY_SCHEMA = """
-CREATE TABLE family (
-    handle VARCHAR(50) PRIMARY KEY NOT NULL,
-    json_data TEXT, gramps_id TEXT,
-    father_handle VARCHAR(50), mother_handle VARCHAR(50),
-    change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
-);
-CREATE TABLE person (
-    handle VARCHAR(50) PRIMARY KEY NOT NULL,
-    given_name TEXT, surname TEXT,
-    json_data TEXT, gramps_id TEXT, gender INTEGER DEFAULT 2,
-    death_ref_index INTEGER DEFAULT -1,
-    birth_ref_index INTEGER DEFAULT -1,
-    change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
-);
-CREATE TABLE metadata (
-    setting VARCHAR(50) PRIMARY KEY NOT NULL,
-    json_data TEXT, value BLOB
-);
-"""
-
 
 # ---------------------------------------------------------------------------
 # Unit tests: _merge_into()

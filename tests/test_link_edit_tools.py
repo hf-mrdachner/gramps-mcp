@@ -13,51 +13,11 @@ import json
 import sqlite3
 
 import pytest
+from gramps_schema import SCHEMA as _SCHEMA
 from mcp.types import TextContent
 
 from gramps_mcp._gramps_sqlite import GrampsSqliteDB
 from gramps_mcp.client import GrampsAPIError
-
-# ---------------------------------------------------------------------------
-# Minimal schema
-# ---------------------------------------------------------------------------
-
-_SCHEMA = """
-CREATE TABLE person (
-    handle VARCHAR(50) PRIMARY KEY NOT NULL,
-    given_name TEXT, surname TEXT,
-    json_data TEXT, gramps_id TEXT, gender INTEGER DEFAULT 2,
-    death_ref_index INTEGER DEFAULT -1,
-    birth_ref_index INTEGER DEFAULT -1,
-    change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
-);
-CREATE TABLE family (
-    handle VARCHAR(50) PRIMARY KEY NOT NULL,
-    json_data TEXT, gramps_id TEXT,
-    father_handle VARCHAR(50), mother_handle VARCHAR(50),
-    change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
-);
-CREATE TABLE event (
-    handle VARCHAR(50) PRIMARY KEY NOT NULL,
-    json_data TEXT, gramps_id TEXT,
-    description TEXT, place VARCHAR(50),
-    change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
-);
-CREATE TABLE note (
-    handle VARCHAR(50) PRIMARY KEY NOT NULL,
-    json_data TEXT, gramps_id TEXT, format INTEGER DEFAULT 0,
-    change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
-);
-CREATE TABLE media (
-    handle VARCHAR(50) PRIMARY KEY NOT NULL,
-    json_data TEXT, gramps_id TEXT, path TEXT, mime TEXT,
-    desc TEXT, checksum TEXT, change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
-);
-CREATE TABLE metadata (
-    setting VARCHAR(50) PRIMARY KEY NOT NULL,
-    json_data TEXT, value BLOB
-);
-"""
 
 _EMPTY_DATE = {
     "_class": "Date", "calendar": 0, "modifier": 0, "quality": 0,

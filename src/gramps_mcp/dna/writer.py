@@ -157,9 +157,16 @@ def _insert_note(conn: sqlite3.Connection, text: str, private: bool = False) -> 
         "private": private,
     }
     conn.execute(
-        "INSERT INTO note (handle, gramps_id, json_data, change, private) "
-        "VALUES (?,?,?,?,?)",
-        (note_handle, gramps_id, json.dumps(note_json), change, int(private)),
+        "INSERT INTO note (handle, gramps_id, json_data, format, change, private) "
+        "VALUES (?,?,?,?,?,?)",
+        (
+            note_handle,
+            gramps_id,
+            json.dumps(note_json),
+            note_json["format"],
+            change,
+            int(private),
+        ),
     )
     return note_handle
 

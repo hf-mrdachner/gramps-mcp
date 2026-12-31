@@ -114,14 +114,6 @@ def write_synthetic_tree(path) -> None:
     write_fixture_db(path)
     conn = sqlite3.connect(path)
     try:
-        # Tables a real Gramps database has beyond those the tests read directly.
-        conn.execute(
-            "CREATE TABLE gender_stats (given_name TEXT, female INTEGER, "
-            "male INTEGER, unknown INTEGER)"
-        )
-        conn.execute(
-            "CREATE TABLE name_group (name VARCHAR(50) PRIMARY KEY, grouping TEXT)"
-        )
         _build_tree(TreeBuilder(conn))
         conn.commit()
     finally:

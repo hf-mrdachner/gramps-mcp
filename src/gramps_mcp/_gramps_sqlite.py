@@ -1526,8 +1526,8 @@ def _secondaries(obj_type: str, obj: Dict) -> Dict[str, Any]:
             "gramps_id": gid, "title": obj.get("title", ""),
             "long": obj.get("long", ""), "lat": obj.get("lat", ""),
             "code": obj.get("code", ""),
-            "enclosed_by": (obj.get("placeref_list") or [{}])[0].get("ref") or None
-            if obj.get("placeref_list") else None,
+            # Reason: Gramps finds the top-level places by the empty string.
+            "enclosed_by": (obj.get("placeref_list") or [{}])[0].get("ref") or "",
             "change": change, "private": private,
         }
     if obj_type == "source":

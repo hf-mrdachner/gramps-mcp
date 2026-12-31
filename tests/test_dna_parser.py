@@ -26,34 +26,10 @@ Tests cover:
 import json
 import sqlite3
 
+from gramps_schema import SCHEMA as _SCHEMA
+
 from gramps_mcp.dna import DnaMatch, DnaSegment, parse_dna_note, write_dna_match
 from gramps_mcp.dna.writer import _build_note_text
-
-# ---------------------------------------------------------------------------
-# Minimal schema (mirrors production DB)
-# ---------------------------------------------------------------------------
-
-_SCHEMA = """
-CREATE TABLE person (
-    handle VARCHAR(50) PRIMARY KEY NOT NULL,
-    given_name TEXT, surname TEXT, json_data TEXT,
-    gramps_id TEXT, gender INTEGER,
-    death_ref_index INTEGER DEFAULT -1,
-    birth_ref_index INTEGER DEFAULT -1,
-    change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
-);
-CREATE TABLE note (
-    handle VARCHAR(50) PRIMARY KEY NOT NULL,
-    gramps_id TEXT,
-    json_data TEXT,
-    change INTEGER DEFAULT 0,
-    private INTEGER DEFAULT 0
-);
-CREATE TABLE reference (
-    obj_handle VARCHAR(50), obj_class TEXT,
-    ref_handle VARCHAR(50), ref_class TEXT
-);
-"""
 
 # ---------------------------------------------------------------------------
 # Test-data builders

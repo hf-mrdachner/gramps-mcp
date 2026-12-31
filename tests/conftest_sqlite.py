@@ -11,85 +11,9 @@ import sqlite3
 import time
 
 import pytest
+from gramps_schema import SCHEMA as _SCHEMA
 
 from gramps_mcp._gramps_sqlite import GrampsSqliteDB, _load_sqlite, _denorm_date
-
-# ---------------------------------------------------------------------------
-# Schema
-# ---------------------------------------------------------------------------
-
-_SCHEMA = """
-CREATE TABLE person (
-    handle VARCHAR(50) PRIMARY KEY NOT NULL,
-    given_name TEXT, surname TEXT,
-    json_data TEXT,
-    gramps_id TEXT, gender INTEGER,
-    death_ref_index INTEGER DEFAULT -1,
-    birth_ref_index INTEGER DEFAULT -1,
-    change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
-);
-CREATE TABLE family (
-    handle VARCHAR(50) PRIMARY KEY NOT NULL,
-    json_data TEXT, gramps_id TEXT,
-    father_handle VARCHAR(50), mother_handle VARCHAR(50),
-    change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
-);
-CREATE TABLE event (
-    handle VARCHAR(50) PRIMARY KEY NOT NULL,
-    json_data TEXT, gramps_id TEXT,
-    description TEXT, place VARCHAR(50),
-    change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
-);
-CREATE TABLE place (
-    handle VARCHAR(50) PRIMARY KEY NOT NULL,
-    json_data TEXT, gramps_id TEXT,
-    title TEXT, long TEXT, lat TEXT, code TEXT, enclosed_by VARCHAR(50),
-    change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
-);
-CREATE TABLE source (
-    handle VARCHAR(50) PRIMARY KEY NOT NULL,
-    json_data TEXT, gramps_id TEXT,
-    title TEXT, author TEXT, pubinfo TEXT, abbrev TEXT,
-    change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
-);
-CREATE TABLE citation (
-    handle VARCHAR(50) PRIMARY KEY NOT NULL,
-    json_data TEXT, gramps_id TEXT,
-    page TEXT, confidence INTEGER DEFAULT 2,
-    source_handle VARCHAR(50),
-    change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
-);
-CREATE TABLE note (
-    handle VARCHAR(50) PRIMARY KEY NOT NULL,
-    json_data TEXT, gramps_id TEXT,
-    format INTEGER DEFAULT 0,
-    change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
-);
-CREATE TABLE media (
-    handle VARCHAR(50) PRIMARY KEY NOT NULL,
-    json_data TEXT, gramps_id TEXT,
-    path TEXT, mime TEXT, desc TEXT, checksum TEXT,
-    change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
-);
-CREATE TABLE repository (
-    handle VARCHAR(50) PRIMARY KEY NOT NULL,
-    json_data TEXT, gramps_id TEXT, name TEXT,
-    change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
-);
-CREATE TABLE tag (
-    handle VARCHAR(50) PRIMARY KEY NOT NULL,
-    json_data TEXT, name TEXT, color VARCHAR(13),
-    priority INTEGER DEFAULT 0, change INTEGER DEFAULT 0
-);
-CREATE TABLE reference (
-    obj_handle VARCHAR(50), obj_class TEXT,
-    ref_handle VARCHAR(50), ref_class TEXT
-);
-CREATE TABLE metadata (
-    setting VARCHAR(50) PRIMARY KEY NOT NULL,
-    json_data TEXT, value BLOB
-);
-"""
 
 # ---------------------------------------------------------------------------
 # Test data — Gramps JSON format
@@ -375,8 +299,11 @@ def _make_in_memory_db() -> sqlite3.Connection:
     # Places
     for handle, gid, data in PLACES:
         conn.execute(
-            "INSERT INTO place (handle,gramps_id,json_data,title,change,private) VALUES (?,?,?,?,?,?)",
-            [handle, gid, json.dumps(data), data.get("title", ""), 0, 0]
+            "INSERT INTO place (handle,gramps_id,json_data,title,long,lat,code,"
+            "enclosed_by,change,private) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            [handle, gid, json.dumps(data), data.get("title", ""),
+             data["long"], data["lat"], data["code"],
+             data["placeref_list"][0]["ref"] if data["placeref_list"] else "", 0, 0]
         )
 
     # Sources
