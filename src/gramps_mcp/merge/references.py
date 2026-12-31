@@ -104,7 +104,7 @@ def _child_references(
                 if entry.get(key)
             )
             if field in _LISTS_WITH_ATTRIBUTES:
-                children.extend(entry.get("attribute_list") or [])
+                children.extend(filter(None, entry.get("attribute_list") or []))
     for child in children:
         references |= _listed_handles(child, _HANDLE_LISTS)
     return references

@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from ..privacy import LocalPrivacy
+from .details import get_entries, get_list, ref_target
 
 
 @dataclass
@@ -95,11 +96,10 @@ def _year_from_event(ev: dict) -> Optional[int]:
     Returns:
         Year as int, or None if not determinable.
     """
-    dv = ev.get("date", {}).get("dateval", [0, 0, 0, False])
-    if dv[2]:
-        return int(dv[2])
-    date_str = ev.get("date", {}).get("text", "") or ""
-    m = re.search(r"\b(\d{4})\b", date_str)
+    date = ev.get("date") or {}
+    if year := next(iter(get_list(date, "dateval")[2:3]), None):
+        return int(year)
+    m = re.search(r"\b(\d{4})\b", date.get("text") or "")
     return int(m.group(1)) if m else None
 
 
@@ -122,9 +122,9 @@ def _bulk_birth_years(
     # Collect all primary-role event handles referenced by any person
     all_handles: set = set()
     for p in persons.values():
-        for eref in p.get("event_ref_list", []):
-            if eref.get("role", {}).get("value") == 1:  # Primary role
-                all_handles.add(eref["ref"])
+        for eref in get_entries(p, "event_ref_list"):
+            if (eref.get("role") or {}).get("value") == 1:  # Primary role
+                all_handles.add(ref_target(eref))
 
     if not all_handles:
         return {h: None for h in persons}
@@ -139,7 +139,7 @@ def _bulk_birth_years(
     event_years: Dict[str, int] = {}
     for row in rows:
         ev = json.loads(row["json_data"])
-        if ev.get("type", {}).get("value") == 12:
+        if (ev.get("type") or {}).get("value") == 12:
             year = _year_from_event(ev)
             if year is not None:
                 event_years[row["handle"]] = year
@@ -148,9 +148,9 @@ def _bulk_birth_years(
     result: Dict[str, Optional[int]] = {}
     for ph, p in persons.items():
         year = None
-        for eref in p.get("event_ref_list", []):
-            if eref.get("role", {}).get("value") == 1:
-                year = event_years.get(eref["ref"])
+        for eref in get_entries(p, "event_ref_list"):
+            if (eref.get("role") or {}).get("value") == 1:
+                year = event_years.get(ref_target(eref))
                 if year is not None:
                     break
         result[ph] = year
@@ -269,8 +269,8 @@ def _bulk_family_relations(
     """
     all_fam_handles: set = set()
     for p in persons.values():
-        all_fam_handles.update(p.get("parent_family_list", []))
-        all_fam_handles.update(p.get("family_list", []))
+        all_fam_handles.update(get_list(p, "parent_family_list"))
+        all_fam_handles.update(get_list(p, "family_list"))
 
     families: Dict[str, dict] = {}
     if all_fam_handles:
@@ -287,25 +287,25 @@ def _bulk_family_relations(
     }
     for h, p in persons.items():
         rel = relations[h]
-        for fam_h in p.get("parent_family_list", []):
+        for fam_h in get_list(p, "parent_family_list"):
             fam = families.get(fam_h)
             if fam is None:
                 continue
             for parent in (fam.get("father_handle"), fam.get("mother_handle")):
                 if parent:
                     rel["parents"].add(parent)
-            for c in fam.get("child_ref_list", []):
-                if c["ref"] != h:
-                    rel["siblings"].add(c["ref"])
-        for fam_h in p.get("family_list", []):
+            for child in map(ref_target, get_list(fam, "child_ref_list")):
+                if child and child != h:
+                    rel["siblings"].add(child)
+        for fam_h in get_list(p, "family_list"):
             fam = families.get(fam_h)
             if fam is None:
                 continue
             for spouse in (fam.get("father_handle"), fam.get("mother_handle")):
                 if spouse and spouse != h:
                     rel["spouses"].add(spouse)
-            for c in fam.get("child_ref_list", []):
-                rel["children"].add(c["ref"])
+            children = map(ref_target, get_list(fam, "child_ref_list"))
+            rel["children"].update(filter(None, children))
     return relations
 
 
@@ -403,7 +403,7 @@ def _load_persons(conn: sqlite3.Connection) -> Dict[str, dict]:
         p["_surname"] = r["surname"] or ""
         p["_gramps_id"] = r["gramps_id"]
         p["_gender"] = r["gender"]
-        p["_suffix"] = normalize(p["primary_name"].get("suffix", "") or "")
+        p["_suffix"] = normalize((p.get("primary_name") or {}).get("suffix") or "")
         persons[r["handle"]] = p
     return persons
 
@@ -424,10 +424,10 @@ def _name_variants(p: dict) -> List[Tuple[str, str, bool]]:
     """
     variants = [(p["_given"], p["_surname"], True)]
     seen = {(normalize(p["_surname"]), normalize(p["_given"]))}
-    for alt in p.get("alternate_names", []):
-        given = alt.get("first_name", "") or ""
+    for alt in get_entries(p, "alternate_names"):
+        given = alt.get("first_name") or ""
         surname = " ".join(
-            s.get("surname", "") for s in alt.get("surname_list", [])
+            s.get("surname") or "" for s in get_entries(alt, "surname_list")
         )
         key = (normalize(surname), normalize(given))
         if key in seen:
@@ -440,11 +440,11 @@ def _name_variants(p: dict) -> List[Tuple[str, str, bool]]:
 def _richness(p: dict) -> int:
     """Count of data fields — used to choose winner (more data = keep)."""
     return (
-        len(p.get("event_ref_list", []))
-        + len(p.get("citation_list", []))
-        + len(p.get("note_list", []))
-        + len(p.get("family_list", []))
-        + len(p.get("parent_family_list", []))
+        len(get_entries(p, "event_ref_list"))
+        + len(get_entries(p, "citation_list"))
+        + len(get_entries(p, "note_list"))
+        + len(get_entries(p, "family_list"))
+        + len(get_entries(p, "parent_family_list"))
         + (1 if p["_given"] and p["_given"].upper() not in ("ICH",) else 0)
     )
 

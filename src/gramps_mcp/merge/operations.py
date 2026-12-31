@@ -46,6 +46,7 @@ from .backup import (
 from .details import (
     REFERENCE_FIELDS,
     append_to_list,
+    get_entries,
     get_list,
     merge_event_indices,
     merge_references,
@@ -161,7 +162,7 @@ def merge_persons(
     def _merge_field(f: str) -> None:
         w_keys = {_item_key(x) for x in get_list(wp, f)}
         added = []
-        for item in get_list(lp, f):
+        for item in get_entries(lp, f):
             key = _item_key(item)
             if key not in w_keys:
                 append_to_list(wp, f, item)
@@ -255,9 +256,9 @@ def _commit_merge(
             if fam.get("mother_handle") == loser_handle:
                 fam["mother_handle"] = winner_handle
                 changed = True
-            child_refs = get_list(fam, "child_ref_list")
+            child_refs = get_entries(fam, "child_ref_list")
             for c in child_refs:
-                if c["ref"] == loser_handle:
+                if ref_target(c) == loser_handle:
                     c["ref"] = winner_handle
                     changed = True
             if child_refs:
@@ -268,14 +269,15 @@ def _commit_merge(
                 kept_by_ref: Dict[str, dict] = {}
                 order: List[str] = []
                 for c in child_refs:
-                    ref = c["ref"]
+                    # Reason: entries that refer to nobody are no duplicates.
+                    ref = ref_target(c) or f"#{len(order)}"
                     if ref not in kept_by_ref:
                         kept_by_ref[ref] = c
                         order.append(ref)
                         continue
                     kept = kept_by_ref[ref]
                     for field in ("citation_list", "note_list"):
-                        for item in get_list(c, field):
+                        for item in get_entries(c, field):
                             if item not in get_list(kept, field):
                                 append_to_list(kept, field, item)
                 deduped_refs = [kept_by_ref[ref] for ref in order]
@@ -402,8 +404,8 @@ def split_person(
             return messages
         wp = json.loads(row["json_data"])
         alt_names = [
-            n for n in wp.get("alternate_names", [])
-            if n.get("type", {}).get("value") == 2
+            n for n in get_entries(wp, "alternate_names")
+            if (n.get("type") or {}).get("value") == 2
         ]
         if alt_names:
             messages.append(

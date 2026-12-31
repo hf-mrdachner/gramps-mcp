@@ -63,7 +63,7 @@ def _own_events(
     """Return the person's events of the given types whose role passes is_own."""
     found = []
     for ref in person.get("event_ref_list") or []:
-        if is_own(_role(ref)):
+        if ref and is_own(_role(ref)):
             event = get_event(ref.get("ref", ""))
             if event and _type_value(event.get("type")) in types:
                 found.append(event)
@@ -317,7 +317,7 @@ class Evidence:
         """Return the years of a person's or family's own events."""
         years = []
         for ref in obj.get("event_ref_list") or []:
-            event = self._events.get(ref.get("ref", ""))
+            event = self._events.get(ref.get("ref", "")) if ref else None
             if not event or _role(ref) not in _PRINCIPAL_ROLES:
                 continue
             year = _latest_year(event["date"] or {})
@@ -336,7 +336,7 @@ class Evidence:
                     continue
                 link = (parent, key == "father_handle")
                 for ref in family["child_ref_list"] or []:
-                    child = ref.get("ref", "")
+                    child = ref.get("ref", "") if ref else ""
                     if child not in self._persons:
                         continue
                     every.setdefault(child, []).append(link)

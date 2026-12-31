@@ -28,6 +28,7 @@ from typing import Any, List, Tuple
 from .details import (
     append_to_list,
     combine_details,
+    get_entries,
     get_list,
     merge_references,
     type_key,
@@ -52,8 +53,8 @@ def _date_key(ev: dict) -> Tuple[int, int, int]:
     Returns:
         Tuple of (year, month, day).
     """
-    dv = ev.get("date", {}).get("dateval") or [0, 0, 0, False]
-    return (int(dv[2]), int(dv[1]), int(dv[0]))
+    dv = get_list(ev.get("date") or {}, "dateval") or [0, 0, 0, False]
+    return (int(dv[2] or 0), int(dv[1] or 0), int(dv[0] or 0))
 
 
 def events_match(ev1: dict, ev2: dict) -> bool:
@@ -69,7 +70,8 @@ def events_match(ev1: dict, ev2: dict) -> bool:
     Returns:
         True if events are considered duplicates.
     """
-    if ev1.get("type", {}).get("value") != ev2.get("type", {}).get("value"):
+    type1, type2 = ev1.get("type") or {}, ev2.get("type") or {}
+    if type1.get("value") != type2.get("value"):
         return False
     if _date_key(ev1) != _date_key(ev2):
         return False
@@ -82,7 +84,9 @@ def _date_state(event: dict) -> list:
     """Return all properties of an event's date except its text."""
     date = event.get("date") or {}
     values = date.get("dateval") or [0, 0, 0, False]
-    return [date.get(key) or 0 for key in _DATE_NUMBERS] + list(values)
+    return [date.get(key) or 0 for key in _DATE_NUMBERS] + [
+        value or 0 for value in values
+    ]
 
 
 def _is_empty(value: Any) -> bool:
@@ -138,7 +142,7 @@ def combine_events(event: dict, other: dict, missing: List[str]) -> List[str]:
         event[name] = deepcopy(other[name])
     changes += combine_details(event, other)
     own_tags = set(get_list(event, "tag_list"))
-    tags = [t for t in get_list(other, "tag_list") if t not in own_tags]
+    tags = [t for t in get_entries(other, "tag_list") if t not in own_tags]
     for tag in dict.fromkeys(tags):
         append_to_list(event, "tag_list", tag)
     if tags:

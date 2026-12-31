@@ -38,9 +38,9 @@ def is_privacy_mode() -> bool:
 def person_name(person: dict) -> str:
     """Return "First Surname" from the primary name, without any redaction."""
     name = person.get("primary_name") or {}
-    surnames = name.get("surname_list") or []
-    surname = surnames[0].get("surname", "") if surnames else ""
-    return f"{name.get('first_name', '')} {surname}".strip()
+    surnames = [entry for entry in name.get("surname_list") or [] if entry]
+    surname = (surnames[0].get("surname") or "") if surnames else ""
+    return f"{name.get('first_name') or ''} {surname}".strip()
 
 
 def year_only_date(date: Optional[dict]) -> dict:

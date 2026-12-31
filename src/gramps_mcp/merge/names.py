@@ -21,7 +21,7 @@ Comparing and combining the names of two persons that are merged.
 from copy import deepcopy
 from typing import Any, List, Tuple
 
-from .details import append_to_list, combine_details, get_list, type_key
+from .details import append_to_list, combine_details, get_entries, get_list, type_key
 
 # Reason: these are compared or combined on their own. The type is ignored, as
 # in name_is_covered().
@@ -92,7 +92,7 @@ def primary_surname(name: dict) -> str:
     Returns:
         Surname string, or empty string if absent.
     """
-    surnames = get_list(name, "surname_list")
+    surnames = get_entries(name, "surname_list")
     return (surnames[0].get("surname") or "") if surnames else ""
 
 
@@ -153,7 +153,7 @@ def _used_surnames(name: dict) -> List[dict]:
     """Return the entries of a name's surname list that are not empty."""
     return [
         entry
-        for entry in get_list(name, "surname_list")
+        for entry in get_entries(name, "surname_list")
         if any(_value_key(f, entry.get(f)) for f in ("surname", *_SURNAME_PARTS))
     ]
 
@@ -227,7 +227,8 @@ def merge_names(kept: dict, other: dict) -> List[str]:
         Descriptions of the changes. They contain no parts of the names.
     """
     changes: List[str] = []
-    other_name = other["primary_name"]
+    own_name = kept.get("primary_name") or {}
+    other_name = other.get("primary_name") or {}
 
     def is_stored(name: dict, stored: List[dict]) -> bool:
         """Return True if one of the stored names covers the name."""
@@ -237,13 +238,12 @@ def merge_names(kept: dict, other: dict) -> List[str]:
     # the other person stay two. It may have them from an earlier merge that was
     # undone with split_person, which leaves the winner unchanged.
     alternates = list(get_list(kept, "alternate_names"))
-    if not is_stored(other_name, [kept["primary_name"], *alternates]):
+    if other_name and not is_stored(other_name, [own_name, *alternates]):
         note = ""
-        add = _names_differ(kept["primary_name"], other_name)
+        # Reason: filling a null name would leave an incomplete Name object.
+        add = not own_name or _names_differ(own_name, other_name)
         if not add:
-            combined, details, conflicts = _combine_names(
-                kept["primary_name"], other_name
-            )
+            combined, details, conflicts = _combine_names(own_name, other_name)
             if conflicts:
                 add = True
                 note = f", different {', '.join(conflicts)}"
@@ -257,8 +257,8 @@ def merge_names(kept: dict, other: dict) -> List[str]:
             append_to_list(kept, "alternate_names", alternate)
             changes.append(f"added alternate name{note}")
 
-    stored = [kept["primary_name"], *alternates]
-    new = [n for n in get_list(other, "alternate_names") if not is_stored(n, stored)]
+    stored = [kept.get("primary_name") or {}, *alternates]
+    new = [n for n in get_entries(other, "alternate_names") if not is_stored(n, stored)]
     for name in new:
         append_to_list(kept, "alternate_names", deepcopy(name))
     if new:
