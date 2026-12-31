@@ -158,17 +158,18 @@ def _label(conn: Any, obj_type: str, handle: str) -> str:
 _ALL_TYPES = list(_TABLE.keys())
 
 
-def _find_references(conn: Any, handle: str) -> List[tuple]:
+def _find_references(conn: Any, target_type: str, handle: str) -> List[tuple]:
     """
     Find all objects in the DB that contain handle in their json_data.
 
     Uses a LIKE query for speed (sufficient for genealogy-scale DBs), then
-    returns raw rows for the caller to inspect. Does not return the object
-    with this handle itself.
+    returns raw rows for the caller to inspect, because an object of another
+    type can have the same handle. Does not return the object itself.
 
     Args:
         conn: Open sqlite3.Connection.
-        handle: The handle to search for.
+        target_type: Type of the object to search for.
+        handle: Its handle.
 
     Returns:
         List of (obj_type, obj_handle, json_data_str) tuples.
@@ -181,7 +182,7 @@ def _find_references(conn: Any, handle: str) -> List[tuple]:
             (f"%{handle}%",),
         ).fetchall()
         for row_handle, json_data in rows:
-            if row_handle != handle:
+            if (obj_type, row_handle) != (target_type, handle):
                 results.append((obj_type, row_handle, json_data))
     return results
 
@@ -190,32 +191,35 @@ def _find_references(conn: Any, handle: str) -> List[tuple]:
 # JSON unlinking
 # ---------------------------------------------------------------------------
 
+# Each field is given with the type of the objects it refers to, because objects
+# of different types can have the same handle.
+
 # Fields that hold a single nullable handle
-_NULLABLE_HANDLE_FIELDS = (
-    "father_handle",
-    "mother_handle",
-    "place",
-    "source_handle",
-)
+_NULLABLE_HANDLE_FIELDS = {
+    "father_handle": "person",
+    "mother_handle": "person",
+    "place": "place",
+    "source_handle": "source",
+}
 
 # List fields containing plain handle strings
-_PLAIN_LIST_FIELDS = (
-    "citation_list",
-    "note_list",
-    "tag_list",
-    "family_list",
-    "parent_family_list",
-)
+_PLAIN_LIST_FIELDS = {
+    "citation_list": "citation",
+    "note_list": "note",
+    "tag_list": "tag",
+    "family_list": "family",
+    "parent_family_list": "family",
+}
 
 # List fields containing dicts with a "ref" key
-_REF_LIST_FIELDS = (
-    "event_ref_list",
-    "child_ref_list",
-    "media_list",
-    "placeref_list",
-    "reporef_list",
-    "person_ref_list",
-)
+_REF_LIST_FIELDS = {
+    "event_ref_list": "event",
+    "child_ref_list": "person",
+    "media_list": "media",
+    "placeref_list": "place",
+    "reporef_list": "repository",
+    "person_ref_list": "person",
+}
 
 
 def _move_event_indices(data: Dict, old: List, new: List) -> None:
@@ -234,15 +238,18 @@ def _move_event_indices(data: Dict, old: List, new: List) -> None:
             data[name] = next(kept, -1)
 
 
-def _remove_handle_from_json(data: Dict, handle: str) -> Tuple[Dict, List[str]]:
+def _remove_handle_from_json(
+    data: Dict, target_type: str, handle: str
+) -> Tuple[Dict, List[str]]:
     """
-    Remove all occurrences of handle from a Gramps JSON dict.
+    Remove all references to an object from a Gramps JSON dict.
 
     Does not mutate the input — returns a shallow copy with changes applied.
 
     Args:
         data: Raw Gramps JSON dict.
-        handle: Handle to remove.
+        target_type: Type of the object, e.g. "event".
+        handle: Handle of the object.
 
     Returns:
         Tuple of (updated_dict, list_of_affected_field_names).
@@ -250,22 +257,22 @@ def _remove_handle_from_json(data: Dict, handle: str) -> Tuple[Dict, List[str]]:
     data = copy.deepcopy(data)
     affected: List[str] = []
 
-    for f in _NULLABLE_HANDLE_FIELDS:
-        if data.get(f) == handle:
+    for f, field_type in _NULLABLE_HANDLE_FIELDS.items():
+        if field_type == target_type and data.get(f) == handle:
             data[f] = "" if f == "place" else None  # as Gramps does
             affected.append(f)
 
-    for f in _PLAIN_LIST_FIELDS:
+    for f, field_type in _PLAIN_LIST_FIELDS.items():
         lst = data.get(f)
-        if isinstance(lst, list):
+        if field_type == target_type and isinstance(lst, list):
             new = [h for h in lst if h != handle]
             if len(new) < len(lst):
                 data[f] = new
                 affected.append(f)
 
-    for f in _REF_LIST_FIELDS:
+    for f, field_type in _REF_LIST_FIELDS.items():
         lst = data.get(f)
-        if isinstance(lst, list):
+        if field_type == target_type and isinstance(lst, list):
             new = [
                 item
                 for item in lst
@@ -278,6 +285,26 @@ def _remove_handle_from_json(data: Dict, handle: str) -> Tuple[Dict, List[str]]:
                 affected.append(f)
 
     return data, affected
+
+
+def _refers_to_event(json_str: str, handle: str) -> bool:
+    """
+    Return whether a person or family refers to an event.
+
+    Args:
+        json_str: Stored JSON of the person or family, which contains the handle.
+        handle: Handle of the event.
+
+    Returns:
+        True if it does, or if the JSON is damaged.
+    """
+    try:
+        data = json.loads(json_str)
+    except ValueError:
+        return True
+    if not isinstance(data, dict):
+        return True
+    return bool(_remove_handle_from_json(data, "event", handle)[1])
 
 
 # ---------------------------------------------------------------------------
@@ -311,19 +338,19 @@ def _cascade_plan(conn: Any, obj_type: str, handle: str) -> CascadeResult:
     )
 
     # --- Back-references: objects that reference this handle ---
-    refs = _find_references(conn, handle)
+    refs = _find_references(conn, obj_type, handle)
     seen_unlink: set = set()
     for ref_obj_type, ref_handle, json_str in refs:
         try:
             json_data = json.loads(json_str)
         except Exception:
             continue
-        _, affected = _remove_handle_from_json(json_data, handle)
+        _, affected = _remove_handle_from_json(json_data, obj_type, handle)
         if not affected:
             continue
         lbl = _label(conn, ref_obj_type, ref_handle)
         for f in affected:
-            key = (ref_handle, f)
+            key = (ref_obj_type, ref_handle, f)
             if key not in seen_unlink:
                 seen_unlink.add(key)
                 result.to_unlink.append(
@@ -353,8 +380,10 @@ def _cascade_plan(conn: Any, obj_type: str, handle: str) -> CascadeResult:
                 # Check whether any other person/family references this event
                 other_owners = [
                     (t, h)
-                    for t, h, _ in _find_references(conn, ev_handle)
-                    if t in _OWNS_EVENTS and h != handle
+                    for t, h, json_str in _find_references(conn, "event", ev_handle)
+                    if t in _OWNS_EVENTS
+                    and (t, h) != (obj_type, handle)
+                    and _refers_to_event(json_str, ev_handle)
                 ]
                 if not other_owners:
                     result.to_delete.append(
@@ -424,8 +453,8 @@ def _execute_cascade(conn: Any, plan: CascadeResult) -> None:
     for entry in plan.to_unlink:
         by_obj[(entry.obj_type, entry.handle)].append(entry)
 
-    # Collect all handles being deleted (for batch unlink pass)
-    deleting_handles = {e.handle for e in plan.to_delete}
+    # Collect all objects being deleted (for batch unlink pass)
+    deleting = {(e.obj_type, e.handle) for e in plan.to_delete}
 
     try:
         with conn:
@@ -442,8 +471,8 @@ def _execute_cascade(conn: Any, plan: CascadeResult) -> None:
                     json_data = json.loads(row[0])
                 except Exception:
                     continue
-                for del_handle in deleting_handles:
-                    json_data, _ = _remove_handle_from_json(json_data, del_handle)
+                for target in deleting:
+                    json_data, _ = _remove_handle_from_json(json_data, *target)
                 update_row(conn, obj_type, obj_handle, json_data)
 
             # 2. Delete objects and their reference rows. Rows of the unlinked
@@ -454,7 +483,7 @@ def _execute_cascade(conn: Any, plan: CascadeResult) -> None:
                     f"DELETE FROM {table} WHERE handle = ?",
                     (entry.handle,),  # noqa: S608
                 )
-                delete_references(conn, entry.handle)
+                delete_references(conn, table, entry.handle)
     except _sqlite3.Error as exc:
         raise GrampsAPIError(
             f"SQLite error during delete of {plan.to_delete[0].handle}: {exc}"

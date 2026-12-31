@@ -21,6 +21,9 @@ Strategy
   the JSON of each object, and rows of deleted objects are removed, because they
   crash the References tab.  Same result as "Rebuild Reference Maps" in Gramps.
 
+* **Shared handles** - objects of different types with the same handle are
+  listed, but not changed.
+
 Run while Gramps Desktop is **closed**.
 
 Usage:
@@ -37,7 +40,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from gramps_mcp._gramps_check import find_problems
 from gramps_mcp._gramps_objects import complete_object
-from gramps_mcp._gramps_references import repair_references
+from gramps_mcp._gramps_reference_repair import repair_references, shared_handles
 from gramps_mcp._gramps_schema import OBJECT_CLASS
 from gramps_mcp._gramps_sqlite import _secondaries
 from gramps_mcp._gramps_types import type_name
@@ -441,6 +444,7 @@ def main() -> None:
             print(f"  {'references':12s}: scanned {scanned:5d}  {status} {fixed}")
             total_fixed += fixed
             doubtful = list_doubtful_types(conn)
+            shared = shared_handles(conn)
     finally:
         conn.close()
 
@@ -451,6 +455,14 @@ def main() -> None:
             "Records written since the correction are right, but are listed too."
         )
         for line in doubtful:
+            print(f"  {line}")
+    if shared:
+        print(
+            f"\nWARNING: handles used in more than one table ({len(shared)}, nothing "
+            "changed).\nSaving one of these objects in Gramps Desktop can remove the "
+            "backlinks of the other\nagain. Then run this script once more."
+        )
+        for line in shared:
             print(f"  {line}")
 
     verb = "Would fix" if args.dry_run else "Fixed"

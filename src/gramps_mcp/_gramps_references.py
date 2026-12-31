@@ -26,7 +26,6 @@ every deletion by delete_references(), in the same transaction. A row whose
 object no longer exists makes the References tab of Gramps fail.
 """
 
-import json
 import sqlite3
 from typing import Any, Callable, Dict, List, Set, Tuple
 
@@ -339,7 +338,8 @@ def write_references(
     """
     Replace the outgoing reference rows of an object by those its JSON justifies.
 
-    Rows of other objects that point to this one are not touched.
+    Rows of other objects are not touched, neither those that point to this one
+    nor those of an object of another class with the same handle.
 
     Args:
         conn: SQLite connection (transaction managed by caller).
@@ -347,7 +347,7 @@ def write_references(
         handle: DB handle of the object.
         obj: Complete Gramps JSON of the object.
     """
-    delete_references(conn, handle)
+    delete_references(conn, table, handle)
     if table not in REFERENCES_BY_TABLE:
         return
     obj_class, references = REFERENCES_BY_TABLE[table]
@@ -361,7 +361,7 @@ def write_references(
     )
 
 
-def delete_references(conn: sqlite3.Connection, handle: str) -> None:
+def delete_references(conn: sqlite3.Connection, table: str, handle: str) -> None:
     """
     Delete the outgoing reference rows of an object.
 
@@ -370,58 +370,30 @@ def delete_references(conn: sqlite3.Connection, handle: str) -> None:
 
     Args:
         conn: SQLite connection (transaction managed by caller).
+        table: Table of the object, e.g. "person".
         handle: DB handle of the object.
     """
-    conn.execute("DELETE FROM reference WHERE obj_handle=?", (handle,))
+    # Reason: a handle is unique within a table only, so an object of another
+    # class can have the same one.
+    conn.execute(
+        "DELETE FROM reference WHERE obj_handle=? AND obj_class=?",
+        (handle, table.capitalize()),
+    )
 
 
-def repair_references(conn: sqlite3.Connection, dry_run: bool) -> Tuple[int, int]:
+def delete_all_references(conn: sqlite3.Connection, table: str, handle: str) -> None:
     """
-    Correct the reference rows of a whole tree, like Rebuild Reference Maps.
+    Delete the reference rows of an object and those that point to it.
 
-    Rows of objects with damaged JSON, with a handle SQLite cannot store, and of
-    classes this module does not know, are not touched.
+    Only for an object to which no JSON refers any more.
 
     Args:
         conn: SQLite connection (transaction managed by caller).
-        dry_run: If True, only count.
-
-    Returns:
-        Number of objects read, and number of objects with wrong rows, including
-        objects that no longer exist.
+        table: Table of the object, e.g. "person".
+        handle: DB handle of the object.
     """
-    scanned = fixed = 0
-    for table, (obj_class, references) in REFERENCES_BY_TABLE.items():
-        orphans = (
-            f"FROM reference WHERE obj_class=? AND obj_handle NOT IN "
-            f"(SELECT handle FROM {table})"
-        )
-        fixed += conn.execute(
-            f"SELECT COUNT(DISTINCT obj_handle) {orphans}", (obj_class,)
-        ).fetchone()[0]
-        if not dry_run:
-            conn.execute(f"DELETE {orphans}", (obj_class,))
-        for handle, data in conn.execute(f"SELECT handle, json_data FROM {table}"):
-            scanned += 1
-            try:
-                obj = json.loads(data)
-            except (TypeError, ValueError):
-                continue
-            if not isinstance(obj, dict):
-                continue
-            rows = conn.execute(
-                "SELECT obj_class, ref_class, ref_handle FROM reference "
-                "WHERE obj_handle=?",
-                (handle,),
-            )
-            expected = [(obj_class, *target) for target in references(obj)]
-            try:
-                "".join(str(row[2]) for row in expected).encode()
-            except UnicodeEncodeError:
-                continue
-            if sorted(map(tuple, rows), key=repr) == sorted(expected, key=repr):
-                continue
-            fixed += 1
-            if not dry_run:
-                write_references(conn, table, handle, obj)
-    return scanned, fixed
+    delete_references(conn, table, handle)
+    conn.execute(
+        "DELETE FROM reference WHERE ref_handle=? AND ref_class=?",
+        (handle, table.capitalize()),
+    )

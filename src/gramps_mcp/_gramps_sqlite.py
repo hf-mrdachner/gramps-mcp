@@ -581,6 +581,8 @@ class GrampsSqliteDB(GrampsXmlDB):
                 existing_raw = json.loads(row[0])
             except Exception:
                 pass
+        else:
+            self._refuse_used_handle(obj_type, handle)
 
         if not obj.get("gramps_id"):
             known_id = existing_raw.get("gramps_id") if existing_raw else None
@@ -670,6 +672,29 @@ class GrampsSqliteDB(GrampsXmlDB):
         # No cache to update — next read fetches fresh from SQLite.
         return obj
 
+    def _refuse_used_handle(self, obj_type: str, handle: str) -> None:
+        """
+        Refuse to create an object with the handle of an object of another type.
+
+        An update with the handle of another type would do so. Gramps mixes up
+        the backlinks of two objects with the same handle.
+
+        Args:
+            obj_type: Type of the object to create.
+            handle: Its handle.
+
+        Raises:
+            GrampsAPIError: If the handle is in use.
+        """
+        for other, table in _TABLE.items():
+            if self._conn.execute(
+                f"SELECT 1 FROM {table} WHERE handle = ?", (handle,)  # noqa: S608
+            ).fetchone():
+                raise GrampsAPIError(
+                    f"No {obj_type} was written: the handle '{handle}' belongs to "
+                    f"{'an' if other == 'event' else 'a'} {other}."
+                )
+
     def delete(self, obj_type: str, handle: str) -> None:
         """
         Delete an object and its outgoing reference rows from SQLite by handle.
@@ -699,7 +724,7 @@ class GrampsSqliteDB(GrampsXmlDB):
                     f"DELETE FROM {table} WHERE handle = ?",  # noqa: S608
                     (handle,),
                 )
-                delete_references(self._conn, handle)
+                delete_references(self._conn, table, handle)
         except sqlite3.Error as exc:
             raise GrampsAPIError(
                 f"SQLite delete error for {obj_type}/{handle}: {exc}"

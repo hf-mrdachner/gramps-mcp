@@ -16,7 +16,7 @@ import pytest
 from gramps_schema import SCHEMA, reference_mismatches
 from synthetic_tree import write_synthetic_tree
 
-from gramps_mcp._gramps_references import repair_references
+from gramps_mcp._gramps_reference_repair import repair_references
 from gramps_mcp._gramps_sqlite import GrampsSqliteDB
 from gramps_mcp.client import GrampsAPIError
 from gramps_mcp.merge.operations import merge_persons, split_person

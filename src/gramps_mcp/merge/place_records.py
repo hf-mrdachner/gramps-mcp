@@ -240,7 +240,7 @@ def plan_place_records(
     for table in ("event", "place", "person", "family"):
         counts[table] = 0
         for handle, obj in records_mentioning(conn, table, old):
-            if handle in (old, new):
+            if table == "place" and handle in (old, new):
                 continue
             found, detail = _move_reference(table, obj, old, new)
             if found:

@@ -28,7 +28,11 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Set, Tuple
 
-from .._gramps_references import write_references
+from .._gramps_references import (
+    REFERENCES_BY_TABLE,
+    delete_all_references,
+    write_references,
+)
 from .._gramps_rows import row_columns, update_row
 from .details import get_list, ref_target, reference_values
 from .event_details import combine_events, compare_events, events_match
@@ -88,6 +92,30 @@ def _event_roles(person: dict) -> Dict[str, list]:
     return roles
 
 
+def _refers_to_event(cls: str, data: str, handle: str) -> bool:
+    """
+    Return whether an object refers to an event.
+
+    Args:
+        cls: Class of the object, "Person" or "Note".
+        data: Stored JSON of the object.
+        handle: Handle of the event.
+
+    Returns:
+        True if it does, or if the JSON is damaged and contains the handle.
+    """
+    # Reason: a note stores the handle at the end of a gramps:// link.
+    if f'"{handle}"' not in data and f'/{handle}"' not in data:
+        return False
+    try:
+        obj = json.loads(data)
+    except ValueError:
+        return True
+    # Reason: the handle can also belong to an object of another class.
+    references = REFERENCES_BY_TABLE[cls.lower()][1]
+    return not isinstance(obj, dict) or ("Event", handle) in references(obj)
+
+
 def _find_users(
     conn: sqlite3.Connection, handles: List[str], ignored: Tuple[str, str]
 ) -> Dict[str, str]:
@@ -108,26 +136,27 @@ def _find_users(
     users: Dict[str, str] = {}
     if not handles:
         return users
-    for cls in ("Person", "Note"):
+    # Reason: a note can have the same handle as one of the persons.
+    for cls, skipped in (("Person", ignored), ("Note", ("", ""))):
         # Reason: these tables are large, so they are read once for all events.
         # Searching in Python is faster than one instr() per event in SQL.
         for row in conn.execute(
             f"SELECT gramps_id, json_data FROM {cls.lower()} "
             "WHERE handle NOT IN (?, ?) AND json_data IS NOT NULL",
-            ignored,
+            skipped,
         ):
             data = row["json_data"]
             for handle in handles:
                 if handle not in data or handle in users:
                     continue
-                # Reason: a note stores the handle at the end of a gramps:// link.
-                if f'"{handle}"' in data or f'/{handle}"' in data:
+                if _refers_to_event(cls, data, handle):
                     users[handle] = f"{cls} {row['gramps_id']}"
     for handle in handles:
         if handle in users:
             continue
         row = conn.execute(
             "SELECT obj_class, obj_handle FROM reference WHERE ref_handle=? "
+            "AND ref_class='Event' "
             f"AND obj_class NOT IN ({','.join('?' * len(_SEARCHED_CLASSES))})",
             (handle, *_SEARCHED_CLASSES),
         ).fetchone()
@@ -255,10 +284,7 @@ def apply_event_merge(conn: sqlite3.Connection, merge: EventMerge) -> None:
 
     for handle in merge.deleted:
         conn.execute("DELETE FROM event WHERE handle=?", (handle,))
-        conn.execute(
-            "DELETE FROM reference WHERE obj_handle=? OR ref_handle=?",
-            (handle, handle),
-        )
+        delete_all_references(conn, "event", handle)
 
 
 def restore_events(
