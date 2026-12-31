@@ -155,9 +155,8 @@ def _with_client(tool, module, **arguments):
 
 def _merge(tool, winner, loser):
     """Return an action that merges two records."""
-    module = "search_basic" if tool is merge_places_tool else "_record_merge"
     ids = {"winner_id": winner, "loser_id": loser, "dry_run": False}
-    return _with_client(tool, module, **ids)
+    return _with_client(tool, "_record_merge", **ids)
 
 
 def _dna_match(db):

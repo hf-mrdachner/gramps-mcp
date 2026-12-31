@@ -32,11 +32,12 @@ from ..handlers.citation_handler import CONFIDENCE_LABELS as _CONFIDENCE_LABELS
 from ..handlers.date_handler import format_date
 from ..handlers.family_detail_handler import format_family_detail
 from ..handlers.person_detail_handler import format_person_detail
-from ..handlers.place_handler import format_place
+from ..handlers.place_handler import alternate_names_line, format_place
 from ..handlers.url_utils import url_description
 from ..merge.citation_records import plan_citation_records
 from ..merge.event_records import plan_event_records
 from ..merge.family_records import plan_family_records
+from ..merge.place_records import plan_place_records
 from ..models.api_calls import ApiCalls
 from ..privacy import LIVING, PrivacyFilter, nested_handles
 from ._record_merge import run_record_merge, with_merge_client
@@ -224,6 +225,9 @@ async def get_place_tool(client, arguments: Dict) -> List[TextContent]:
         urls = place.get("urls", [])
 
         lines = [f"## {name} ({place_type}) — {gramps_id} [{handle}]", ""]
+        alternate_names = alternate_names_line(place)
+        if alternate_names:
+            lines.append(f"* {alternate_names}")
         if lat and lon:
             lines.append(f"* Koordinaten: {lat}°N {lon}°E")
         for url in urls:
@@ -495,146 +499,21 @@ async def get_citation_tool(client, arguments: Dict) -> List[TextContent]:
         return _format_error_response(e, "citation details retrieval")
 
 
-@with_client
+@with_merge_client
 async def merge_places_tool(client, arguments: Dict) -> List[TextContent]:
     """
     Merge a duplicate place (loser) into a canonical place (winner).
-    Redirects all events from loser to winner. dry_run=True by default.
+
+    Events, enclosed places, LDS ordinances and links in notes that refer to the
+    loser follow to the winner. Its names become alternate names, and the winner
+    takes over everything it lacks except the enclosing places; those and all
+    different values of the loser are reported as dropped. A winner that lies in
+    the loser is refused.
+    dry_run=True by default. Only available with the SQLite backend.
     """
-    try:
-        winner_id = arguments.get("winner_id")
-        loser_id = arguments.get("loser_id")
-        dry_run = arguments.get("dry_run", True)
-
-        if not winner_id or not loser_id:
-            raise ValueError("winner_id and loser_id are required")
-
-        settings = get_settings()
-        tree_id = settings.gramps_tree_id
-        privacy = PrivacyFilter(client, tree_id)
-
-        # Resolve both places
-        winners = await client.make_api_call(
-            ApiCalls.GET_PLACES,
-            tree_id=tree_id,
-            params={"gramps_id": winner_id, "pagesize": 1},
-        )
-        losers = await client.make_api_call(
-            ApiCalls.GET_PLACES,
-            tree_id=tree_id,
-            params={"gramps_id": loser_id, "pagesize": 1},
-        )
-
-        if not winners:
-            return [TextContent(type="text", text=f"Winner {winner_id} nicht gefunden")]
-        if not losers:
-            return [TextContent(type="text", text=f"Loser {loser_id} nicht gefunden")]
-
-        winner = winners[0]
-        loser = losers[0]
-        winner_handle = winner["handle"]
-        loser_handle = loser["handle"]
-        winner_name = winner.get("name", {}).get("value", winner_id)
-        loser_name = loser.get("name", {}).get("value", loser_id)
-
-        if winner_handle == loser_handle:
-            return [
-                TextContent(
-                    type="text", text="Winner und Loser sind identisch — nichts zu tun."
-                )
-            ]
-
-        # Scan all events for loser place
-        all_events = await client.make_api_call(
-            ApiCalls.GET_EVENTS, tree_id=tree_id, params={"pagesize": 99999}
-        )
-        affected_events = [e for e in all_events if e.get("place", "") == loser_handle]
-
-        # Scan all places for child-places that reference the loser as parent
-        all_places = await client.make_api_call(
-            ApiCalls.GET_PLACES, tree_id=tree_id, params={"pagesize": 99999}
-        )
-        affected_child_places = [
-            p
-            for p in all_places
-            if any(
-                (r.get("ref", "") if isinstance(r, dict) else r) == loser_handle
-                for r in p.get("placeref_list", [])
-            )
-        ]
-
-        # The loser's placeref_list (parent-place link) is deliberately NOT
-        # transferred to the winner, even if the winner has none — a
-        # duplicate "loser" place with bad hierarchy data is exactly the
-        # kind of place that gets merged away, so its parent link is not
-        # trustworthy just because the winner's is empty (issue #51).
-        loser_placrefs = loser.get("placeref_list", [])
-
-        prefix = "[DRY RUN] " if dry_run else ""
-        lines = [
-            f"{prefix}merge_places: {loser_name} ({loser_id}) → {winner_name} ({winner_id})",
-            f"{len(affected_events)} Events, {len(affected_child_places)} untergeordnete Orte betroffen",
-        ]
-        if loser_placrefs:
-            lines.append(
-                f"Loser hatte {len(loser_placrefs)} übergeordnete(n) Ort(e) — "
-                "wird NICHT übernommen (ggf. manuell auf dem Winner setzen)."
-            )
-        lines.append("")
-
-        for event in affected_events:
-            event = await privacy.event(event)
-            # Reason: the ID would reveal the hidden place of this event.
-            if event.get("living"):
-                lines.append(f"* Event: {LIVING}")
-                continue
-            eid = event.get("gramps_id", "?")
-            etype = event.get("type", "?")
-            date_str = format_date(event.get("date", {}))
-            lines.append(f"* Event: {etype} {date_str} ({eid})")
-        for place in affected_child_places:
-            lines.append(
-                f"* Ort: {place.get('name', {}).get('value', '?')} ({place.get('gramps_id', '?')})"
-            )
-
-        if not dry_run:
-            # Redirect events
-            for event in affected_events:
-                await client.make_api_call(
-                    ApiCalls.PUT_EVENT,
-                    tree_id=tree_id,
-                    handle=event["handle"],
-                    params={"handle": event["handle"], "place": winner_handle},
-                )
-            # Redirect child places: replace loser ref with winner ref
-            for place in affected_child_places:
-                new_refs = [
-                    (
-                        {**r, "ref": winner_handle}
-                        if (r.get("ref") if isinstance(r, dict) else r) == loser_handle
-                        else r
-                    )
-                    for r in place.get("placeref_list", [])
-                ]
-                await client.make_api_call(
-                    ApiCalls.PUT_PLACE,
-                    tree_id=tree_id,
-                    handle=place["handle"],
-                    params={"handle": place["handle"], "placeref_list": new_refs},
-                )
-            # Delete loser
-            await client.make_api_call(
-                ApiCalls.DELETE_PLACE, tree_id=tree_id, handle=loser_handle
-            )
-            lines.append(f"\nFertig. {loser_id} ({loser_name}) gelöscht.")
-
-        if dry_run:
-            lines.append("\nRe-run mit dry_run=False um anzuwenden.")
-
-        return [TextContent(type="text", text="\n".join(lines))]
-
-    except Exception as e:
-        return _format_error_response(e, "merge places")
+    return run_record_merge(
+        client, arguments, "place", "merge_places", plan_place_records
+    )
 
 
 @with_merge_client

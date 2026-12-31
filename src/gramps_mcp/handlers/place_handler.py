@@ -24,6 +24,7 @@ import logging
 
 from ..client import GrampsAPIError
 from ..models.api_calls import ApiCalls
+from .date_handler import format_date
 from .url_utils import url_description
 
 logger = logging.getLogger(__name__)
@@ -68,6 +69,10 @@ async def format_place(client, tree_id: str, handle: str, inline: bool = False) 
         title = place_hierarchy if place_hierarchy else ""
         first_line = f"{place_type}: {title} - {gramps_id} - [{handle}]"
         result = first_line
+
+        alternate_names = alternate_names_line(place_data)
+        if alternate_names:
+            result += f"\n{alternate_names}"
 
         # Second line: url path - url desc (if URLs present)
         for url in urls:
@@ -145,6 +150,33 @@ async def _build_place_hierarchy(client, tree_id: str, place_data: dict) -> str:
         placeref_list = parent_data.get("placeref_list", [])
 
     return ", ".join(place_names) if place_names else ""
+
+
+def alternate_names_line(place_data: dict) -> str:
+    """
+    Return the alternate names of a place with their languages and dates.
+
+    Args:
+        place_data (dict): Place object as returned by a backend client.
+
+    Returns:
+        str: One line, or an empty string if there are none.
+    """
+    names = []
+    for entry in place_data.get("alt_names") or []:
+        # Reason: earlier versions of the MCP tools stored plain strings.
+        name = entry if isinstance(entry, dict) else {"value": entry}
+        if not name.get("value"):
+            continue
+        date = name.get("date") if isinstance(name.get("date"), dict) else {}
+        # Reason: the local backends call the text of a date "string".
+        text = date.get("text") or date.get("string")
+        shown = format_date({**date, "text": text})
+        details = [name.get("lang"), shown if shown != "date unknown" else ""]
+        details = [detail for detail in details if detail]
+        suffix = f" ({', '.join(details)})" if details else ""
+        names.append(f"{name['value']}{suffix}")
+    return f"Alternate names: {'; '.join(names)}" if names else ""
 
 
 def _place_name(place_data: dict) -> str:
