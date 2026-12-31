@@ -23,7 +23,7 @@ the SQLite backend (GRAMPS_DB_PATH pointing to a live Gramps sqlite.db).
 """
 
 import json
-from typing import Dict, List
+from typing import Dict, List, NamedTuple, Optional
 
 from mcp.types import TextContent
 
@@ -31,7 +31,9 @@ from ..client import GrampsAPIError, get_client
 from ..dna import (
     DnaMatch,
     DnaSegment,
+    count_other_headers,
     is_dna_note,
+    is_positional_note,
     parse_dna_note,
     save_dna_note,
     update_note_text,
@@ -68,32 +70,64 @@ def _get_sqlite_conn(client):
     return client._db._conn
 
 
-def _load_dna_notes(conn, refs: List[Dict]) -> List[Dict]:
+class _RefNotes(NamedTuple):
     """
-    Load the DNA notes of person references, in the order they are attached.
+    Notes of DNA person references, in the order they are attached.
 
-    Ordinary notes, missing notes and notes that cannot be read are left out.
+    Attributes:
+        dna (list[dict]): JSON of the notes recognized as DNA data.
+        positional (Optional[dict]): Only without DNA note: JSON of the first
+            note with an unlabeled header, which may only be read.
+        unrecognized (list[str]): Gramps IDs of all other notes; the handle for
+            notes that do not exist.
+    """
+
+    dna: List[Dict]
+    positional: Optional[Dict]
+    unrecognized: List[str]
+
+
+def _load_notes(conn, refs: List[Dict]) -> _RefNotes:
+    """
+    Load the notes of person references and find the DNA data among them.
 
     Args:
         conn: SQLite connection.
         refs (list[dict]): PersonRef dicts.
 
     Returns:
-        list[dict]: Note JSON of each DNA note, without duplicates.
+        _RefNotes: The notes, without duplicates.
     """
-    notes = []
+    dna, others = [], []
     for handle in dict.fromkeys(h for r in refs for h in r.get("note_list") or []):
         row = conn.execute(
-            "SELECT json_data FROM note WHERE handle=?", (handle,)
+            "SELECT json_data, gramps_id FROM note WHERE handle=?", (handle,)
         ).fetchone()
+        note_id = row["gramps_id"] if row else handle
+        note = None
         try:
-            note = json.loads(row["json_data"]) if row else None
-            if note and is_dna_note(note["text"]["string"]):
-                notes.append({**note, "handle": handle})
-        except (ValueError, TypeError, KeyError, AttributeError):
+            data = json.loads(row["json_data"]) if row else None
+            if data and isinstance(data["text"]["string"], str):
+                note = {**data, "handle": handle, "gramps_id": note_id}
+        except (ValueError, TypeError, KeyError):
             # Reason: a note that cannot be read is not DNA data we may replace.
-            continue
-    return notes
+            pass
+        if note and is_dna_note(note["text"]["string"]):
+            dna.append(note)
+        else:
+            others.append((note_id, note))
+
+    positional = None
+    if not dna:
+        readable = (note for _, note in others if note)
+        positional = next(
+            (n for n in readable if is_positional_note(n["text"]["string"])), None
+        )
+    return _RefNotes(
+        dna,
+        positional,
+        [i for i, note in others if positional is None or note is not positional],
+    )
 
 
 async def add_dna_match_tool(arguments: Dict) -> List[TextContent]:
@@ -199,6 +233,7 @@ async def get_dna_matches_tool(arguments: Dict) -> List[TextContent]:
     Reads PersonRef entries with rel='DNA', loads and parses their
     associated notes, and returns a JSON array of match summaries.  A match
     with several DNA notes has one entry per note; the values are not added up.
+    Notes that were not recognized as DNA data are named by Gramps ID.
 
     Only available with the SQLite backend.
 
@@ -251,8 +286,10 @@ async def get_dna_matches_tool(arguments: Dict) -> List[TextContent]:
                 match_name = LocalPrivacy(conn).name(mp)
 
             # Reason: a match without DNA note is still listed, with empty data.
-            for note in _load_dna_notes(conn, [ref]) or [None]:
-                dna_match = parse_dna_note(note["text"]["string"] if note else "")
+            notes = _load_notes(conn, [ref])
+            for note in notes.dna or [notes.positional]:
+                note_text = note["text"]["string"] if note else ""
+                dna_match = parse_dna_note(note_text)
                 results.append(
                     {
                         "match_person_id": match_gramps_id,
@@ -273,6 +310,8 @@ async def get_dna_matches_tool(arguments: Dict) -> List[TextContent]:
                             }
                             for s in dna_match.segments
                         ],
+                        "other_header_lines": count_other_headers(note_text),
+                        "unrecognized_notes": notes.unrecognized,
                     }
                 )
 
@@ -291,6 +330,8 @@ async def update_dna_match_tool(arguments: Dict) -> List[TextContent]:
     of that note; omitting segments leaves them unchanged.  Further DNA notes
     and ordinary notes are kept, and the answer names further DNA notes.  A
     note that is also used elsewhere is not changed; the match gets a new one.
+    Without a DNA note, the values of an unlabeled header are copied into a new
+    note and the old note is kept.
 
     Only available with the SQLite backend.
 
@@ -337,9 +378,14 @@ async def update_dna_match_tool(arguments: Dict) -> List[TextContent]:
                 f"{params.match_person_id}."
             )
 
-        notes = _load_dna_notes(conn, dna_refs)
-        note = notes[0] if notes else None
-        old_text = note["text"]["string"] if note else ""
+        notes = _load_notes(conn, dna_refs)
+        note = notes.dna[0] if notes.dna else None
+        source_note = note or notes.positional
+        old_text = source_note["text"]["string"] if source_note else ""
+        if note is None and not params.model_dump(
+            exclude={"person_id", "match_person_id"}, exclude_none=True
+        ):
+            raise GrampsAPIError("The match has no DNA note and no data was given.")
         existing_match = parse_dna_note(old_text)
 
         if params.shared_cm is not None:
@@ -370,8 +416,6 @@ async def update_dna_match_tool(arguments: Dict) -> List[TextContent]:
             )
         else:
             new_text = update_note_text("", existing_match, True).strip()
-            if not new_text:
-                raise GrampsAPIError("The match has no DNA note and no data was given.")
 
         note_handle = save_dna_note(conn, person, dna_refs, note, new_text)
         note_id = conn.execute(
@@ -387,11 +431,27 @@ async def update_dna_match_tool(arguments: Dict) -> List[TextContent]:
                 f" The previous note {note.get('gramps_id')} is also used elsewhere, "
                 "so it was left unchanged and replaced by a new note here."
             )
-        if len(notes) > 1:
-            others = ", ".join(str(n.get("gramps_id")) for n in notes[1:])
+        if notes.positional:
             text += (
-                f" This match has {len(notes) - 1} more DNA note(s), "
+                " The other values were copied from "
+                f"{notes.positional['gramps_id']}, which was left unchanged."
+            )
+        if len(notes.dna) > 1:
+            others = ", ".join(str(n["gramps_id"]) for n in notes.dna[1:])
+            text += (
+                f" This match has {len(notes.dna) - 1} more DNA note(s), "
                 f"left unchanged: {others}."
+            )
+        other_headers = count_other_headers(old_text)
+        if other_headers:
+            text += (
+                f" {source_note['gramps_id']} has {other_headers} more '#' line(s), "
+                "which were not read as DNA data."
+            )
+        if notes.unrecognized:
+            text += (
+                " Attached notes not recognized as DNA data, left unchanged: "
+                f"{', '.join(str(i) for i in notes.unrecognized)}."
             )
         return [TextContent(type="text", text=text)]
 

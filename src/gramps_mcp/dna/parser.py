@@ -27,10 +27,16 @@ Legacy format (positional, still supported for existing notes)::
 
     # AncestryDNA | 45.2 cM | Largest: 32.1 cM | 3rd Cousin | Side: maternal
 
+A cM value may have a decimal comma and no space before the unit.  A header with
+a cM value or a label makes a note a DNA note.  A positional header without them,
+such as ``# AncestryDNA | 3rd Cousin``, looks like any other heading: it is read
+only if the reference has no DNA note, and never rewritten.
+
 The header line is optional.  Segment data is tab-separated and may appear
 without a preceding header line.  Any other line is free text.
 """
 
+import re
 from typing import List, Optional
 
 from .models import DnaMatch, DnaSegment
@@ -39,6 +45,25 @@ from .models import DnaMatch, DnaSegment
 # Real shared segments are millions of base pairs long.
 _MIN_SEGMENT_LENGTH = 100_000
 _CHROMOSOMES = {str(n) for n in range(1, 24)} | {"X", "Y"}
+
+
+def _parse_cm(value: str) -> float:
+    """Read a cM value, with or without its unit.
+
+    Args:
+        value (str): For example "45.2 cM", "45.2cM" or "45,2 cM".
+
+    Returns:
+        float: The value in centiMorgans.
+
+    Raises:
+        ValueError: If the value is not a number, or not a clear one.
+    """
+    number = value.removesuffix("cM").strip()
+    # Reason: "1,234" can be 1234 or 1.234, so three decimals are not guessed.
+    if re.fullmatch(r"\d+,(\d{1,2}|\d{4,})", number):
+        number = number.replace(",", ".")
+    return float(number)
 
 
 def _parse_header(line: str) -> dict:
@@ -71,17 +96,16 @@ def _parse_header(line: str) -> dict:
         elif field.startswith("Rel: "):
             result["relationship"] = field[len("Rel: "):].strip()
         elif field.startswith("Largest: "):
-            value_str = field[len("Largest: "):].removesuffix(" cM").strip()
             try:
-                result["largest_segment"] = float(value_str)
+                result["largest_segment"] = _parse_cm(field[len("Largest: "):])
             except ValueError:
                 unknown.append(field)
         elif field.startswith("Side: "):
             result["side"] = field[len("Side: "):].strip()
-        elif field.endswith(" cM") and "cM" not in field[:-3]:
+        elif field.endswith("cM") and "cM" not in field[:-2]:
             # Reason: shared_cm is the only plain "X cM" field without a prefix.
             try:
-                result["shared_cm"] = float(field.removesuffix(" cM").strip())
+                result["shared_cm"] = _parse_cm(field)
             except ValueError:
                 unknown.append(field)
         else:
@@ -131,6 +155,51 @@ def find_dna_header(lines: List[str]) -> Optional[int]:
     return None
 
 
+def is_positional_note(text: str) -> bool:
+    """Tell whether a note starts with a header that has several fields.
+
+    Args:
+        text (str): Raw note text.
+
+    Returns:
+        bool: True if the first line is a '#' line containing '|'.
+    """
+    first_line = text.strip().split("\n")[0]
+    return first_line.startswith("#") and "|" in first_line
+
+
+def _find_header(text: str) -> Optional[int]:
+    """Find the header line parse_dna_note reads.
+
+    Args:
+        text (str): Raw note text.
+
+    Returns:
+        Optional[int]: Index of the line, or None without any '#' line.
+    """
+    lines = text.split("\n")
+    index = find_dna_header(lines)
+    if index is not None:
+        return index
+    headings = [i for i, line in enumerate(lines) if line.strip().startswith("#")]
+    if not headings:
+        return None
+    return headings[0] if is_positional_note(text) else headings[-1]
+
+
+def count_other_headers(text: str) -> int:
+    """Count the '#' lines of a note that parse_dna_note does not read.
+
+    Args:
+        text (str): Raw note text.
+
+    Returns:
+        int: Number of '#' lines besides the header.
+    """
+    headings = [x for x in text.split("\n") if x.strip().startswith("#")]
+    return max(len(headings) - 1, 0)
+
+
 def is_column_header(line: str) -> bool:
     """Tell whether a line is the column-header row of the segment table.
 
@@ -159,7 +228,8 @@ def is_dna_note(text: str) -> bool:
     if any(is_column_header(line) for line in lines):
         return bool(segments)
     return any(
-        s.chromosome in _CHROMOSOMES and s.end - s.start >= _MIN_SEGMENT_LENGTH
+        s.chromosome.lower().removeprefix("chr").upper() in _CHROMOSOMES
+        and s.end - s.start >= _MIN_SEGMENT_LENGTH
         for s in segments
     )
 
@@ -222,7 +292,7 @@ def parse_dna_note(text: str) -> DnaMatch:
         return DnaMatch(match_handle="", shared_cm=0.0)
 
     lines = text.split("\n")
-    header_index = find_dna_header(lines)
+    header_index = _find_header(text)
     header_fields: dict = {}
     segment_lines: List[str] = []
 
@@ -230,7 +300,7 @@ def parse_dna_note(text: str) -> DnaMatch:
         stripped = line.strip()
         if not stripped.startswith("#"):
             segment_lines.append(line)
-        elif header_index is None or index == header_index:
+        elif index == header_index:
             header_fields = _parse_header(stripped)
 
     shared_cm = header_fields.get("shared_cm", 0.0)

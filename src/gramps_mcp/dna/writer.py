@@ -260,7 +260,8 @@ def save_dna_note(
 
     The note is changed in place. If it is also used outside the given
     references, it stays as it is and the references get a new note instead.
-    All other notes of the references are kept.
+    All other notes of the references are kept. Nothing is written if the text
+    stays the same.
 
     Args:
         conn (sqlite3.Connection): Open connection to a Gramps SQLite database.
@@ -273,6 +274,9 @@ def save_dna_note(
     Returns:
         str: The handle of the note that now holds the data.
     """
+    if note is not None and note["text"]["string"] == text:
+        return note["handle"]
+
     owner = person["handle"]
     with conn:
         if note is None:

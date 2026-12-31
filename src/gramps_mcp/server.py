@@ -768,7 +768,9 @@ TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
             "List all DNA matches recorded for a person. "
             "Returns shared cM, relationship, side, source, and "
             "chromosome-level segments. A match with several DNA notes has one "
-            "entry per note (note_id): do not add them up. SQLite backend only."
+            "entry per note (note_id): do not add them up. unrecognized_notes "
+            "names attached notes without readable DNA data; other_header_lines "
+            "counts further '#' lines in the note. SQLite backend only."
         ),
         "schema": GetDnaMatchesParams,
         "handler": get_dna_matches_tool,

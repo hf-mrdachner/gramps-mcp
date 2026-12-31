@@ -286,7 +286,7 @@ def test_update_note_text_keeps_free_text():
 
 def test_update_note_text_keeps_unknown_header_fields():
     """Header fields the parser cannot read are kept as a line of their own."""
-    text = "# LabX | 45.2 cM | Largest: 12,5 cM | 3rd Cousin | 7 segments"
+    text = "# LabX | 45.2 cM | Largest: ~12 cM | 3rd Cousin | 7 segments"
     assert update_note_text(text, parse_dna_note(text), False) == (
-        "# Src: LabX | 45.2 cM | Rel: 3rd Cousin\nLargest: 12,5 cM | 7 segments"
+        "# Src: LabX | 45.2 cM | Rel: 3rd Cousin\nLargest: ~12 cM | 7 segments"
     )
