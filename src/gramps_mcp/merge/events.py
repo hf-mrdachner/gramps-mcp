@@ -330,25 +330,37 @@ def apply_event_merge(conn: sqlite3.Connection, merge: EventMerge) -> None:
         )
 
 
-def restore_events(conn: sqlite3.Connection, backup: dict) -> List[str]:
+def restore_events(
+    conn: sqlite3.Connection, backup: dict, stored: Dict[str, dict]
+) -> List[str]:
     """
-    Re-insert the events deleted by a merge, with their reference rows.
+    Re-insert the deleted events of a restored person, with their reference rows.
 
-    An event that exists again is not touched.
+    These are the events its merge deleted and those a later merge deleted while
+    they belonged to the winner. An event that exists again is not touched.
 
     Args:
         conn: SQLite connection (transaction managed by caller).
         backup: Backup record as written by save_backup(); records of earlier
             versions contain no events.
+        stored: Result of newest_events() for this record and all later ones.
 
     Returns:
         Human-readable list of results.
     """
     messages: List[str] = []
-    for event in get_list(backup, "events"):
-        handle, label = event["handle"], event.get("gramps_id") or event["handle"]
+    person = backup["loser_json"]
+    referenced = [ref["ref"] for ref in get_list(person, "event_ref_list")]
+    deleted = [event["handle"] for event in get_list(backup, "events")]
+    for handle in dict.fromkeys(deleted + referenced):
+        if handle not in stored:
+            continue
+        # Reason: another merge may have deleted the event again after an edit.
+        event = stored[handle]
+        label = event.get("gramps_id") or handle
         if conn.execute("SELECT 1 FROM event WHERE handle=?", (handle,)).fetchone():
-            messages.append(f"Event {label} already exists — not overwritten.")
+            if handle in deleted:
+                messages.append(f"Event {label} already exists — not overwritten.")
             continue
         messages.append(f"Restored event: {label}")
         if conn.execute(
@@ -366,9 +378,7 @@ def restore_events(conn: sqlite3.Connection, backup: dict) -> List[str]:
         )
         rebuild_references(conn, "Event", handle, event_references(event))
 
-    person = backup["loser_json"]
     existing: Set[str] = set(_load_events(conn, person))
-    referenced = [ref["ref"] for ref in get_list(person, "event_ref_list")]
     for handle in dict.fromkeys(referenced):
         if handle not in existing:
             messages.append(

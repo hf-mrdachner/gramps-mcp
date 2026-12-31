@@ -273,6 +273,38 @@ def test_merge_and_split(seed, tmp_path):
     assert _event_rows(conn) == {**merged_rows, **deleted}
 
 
+@pytest.mark.parametrize("seed", range(100))
+def test_repeated_merge_and_split(seed, tmp_path):
+    """Each split restores the state before the last merge, with all edits."""
+    rng = random.Random(seed)
+    conn = _random_tree(rng)
+    backup = str(tmp_path / "merge_backups.json")
+    for number in range(3):
+        for table, objects in _read(conn).items():
+            for handle, obj in objects.items():
+                if table in ("person", "event") and rng.random() < 0.5:
+                    note = f"edit{number}"
+                    obj["note_list"] = [*(obj.get("note_list") or []), note]
+                    conn.execute(
+                        f"UPDATE {table} SET json_data=? WHERE handle=?",
+                        (json.dumps(obj), handle),
+                    )
+                    conn.execute(
+                        "INSERT INTO reference VALUES (?, ?, ?, 'Note')",
+                        (handle, table.capitalize(), note),
+                    )
+        conn.commit()
+        before, event_rows = _read(conn), _event_rows(conn)
+        merge_persons(conn, "h_w", "h_l", dry_run=False, backup_file=backup)
+        merged_rows = _event_rows(conn)
+
+        split_person(conn, "H_W", backup)
+
+        assert _read(conn)["person"]["h_l"] == before["person"]["h_l"]
+        deleted = {h: row for h, row in event_rows.items() if h not in merged_rows}
+        assert _event_rows(conn) == {**merged_rows, **deleted}
+
+
 def test_the_trees_cover_both_outcomes(tmp_path):
     """Make sure the seeds above delete events as well as keep them."""
     texts = [

@@ -30,7 +30,13 @@ import time
 from typing import Dict, List, Optional, Set, Tuple, Union
 
 from ..privacy import LocalPrivacy
-from .backup import load_backups, remove_backup, save_backup
+from .backup import (
+    load_backups,
+    newest_events,
+    newest_positions,
+    remove_backup,
+    save_backup,
+)
 from .details import (
     REFERENCE_FIELDS,
     append_to_list,
@@ -299,7 +305,9 @@ def _commit_merge(
 # Split / undo
 # ---------------------------------------------------------------------------
 
-def _restore_person(conn: sqlite3.Connection, backup: dict) -> Tuple[bool, str]:
+def _restore_person(
+    conn: sqlite3.Connection, backup: dict, winner_id: str
+) -> Tuple[bool, str]:
     """
     Re-insert a backed-up person and its outgoing reference rows.
 
@@ -308,7 +316,9 @@ def _restore_person(conn: sqlite3.Connection, backup: dict) -> Tuple[bool, str]:
 
     Args:
         conn: SQLite connection (transaction managed by caller).
-        backup: Backup record as written by save_backup().
+        backup: Newest backup record of the person.
+        winner_id: Gramps ID of the winner that is split. Nothing is restored if
+            the person was merged into another winner since.
 
     Returns:
         Tuple of (success, message).
@@ -321,6 +331,14 @@ def _restore_person(conn: sqlite3.Connection, backup: dict) -> Tuple[bool, str]:
         "SELECT 1 FROM person WHERE handle=?", (loser_handle,)
     ).fetchone() is not None:
         return False, f"Handle {loser_handle!r} already taken — {loser_id} skipped."
+    if backup["winner_id"] != winner_id:
+        # Reason: the state before the merge into winner_id is outdated, and
+        # restoring it would block the newer one.
+        later = backup["winner_id"]
+        return False, (
+            f"{loser_id} was later merged into {later} — skipped. "
+            f"Split {later} to restore it."
+        )
 
     given = lp.get("primary_name", {}).get("first_name", "")
     surname = _primary_surname(lp.get("primary_name", {}))
@@ -343,7 +361,8 @@ def split_person(
     """
     Undo a prior merge by recreating all persons merged into gramps_id.
 
-    Events the merge deleted as duplicates are recreated, too.
+    Events the merge deleted as duplicates are recreated, too.  A person who was
+    merged several times is restored from the newest record only.
 
     Reads the sidecar backup file written by merge_persons.  The winner
     person is NOT modified — its merged data must be cleaned up manually
@@ -360,7 +379,9 @@ def split_person(
     """
     messages: List[str] = []
     records = load_backups(backup_file)
-    matching = [r for r in records if r["winner_id"] == gramps_id]
+    newest = newest_positions(records)
+    losers = [r["loser_handle"] for r in records if r["winner_id"] == gramps_id]
+    matching = [newest[handle] for handle in dict.fromkeys(losers)]
 
     if not matching:
         messages.append(f"No merge backup found for {gramps_id}.")
@@ -388,11 +409,15 @@ def split_person(
     restored = 0
     winner_handles: Set[str] = set()
     with conn:
-        for rec in matching:
-            ok, msg = _restore_person(conn, rec)
+        for position in matching:
+            rec = records[position]
+            ok, msg = _restore_person(conn, rec, gramps_id)
             messages.append(msg)
             if ok:
-                messages.extend(restore_events(conn, rec))
+                # Reason: older records hold events as they were before an undone
+                # merge; they may have been edited or deleted on purpose since.
+                stored = newest_events(records[position:])
+                messages.extend(restore_events(conn, rec, stored))
                 restored += 1
                 winner_handles.add(rec["winner_handle"])
         # Reason: the winner may have been edited since the merge, so its
