@@ -447,8 +447,8 @@ async def test_update_adds_segments_to_existing():
 
     assert "Error:" not in result[0].text
 
-    # Extract the new note handle from the tool's return text ("New note: <handle>")
-    new_note_handle = result[0].text.split("New note:")[-1].strip()
+    # Extract the note handle from the tool's return text ("Note: <id> (<handle>).")
+    new_note_handle = result[0].text.split("(")[-1].split(")")[0]
     assert new_note_handle, "Expected a note handle in the result text"
 
     # Verify the updated note by its specific handle
