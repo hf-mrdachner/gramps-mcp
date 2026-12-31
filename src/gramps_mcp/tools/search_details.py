@@ -34,6 +34,7 @@ from ..handlers.family_detail_handler import format_family_detail
 from ..handlers.person_detail_handler import format_person_detail
 from ..handlers.place_handler import format_place
 from ..handlers.url_utils import url_description
+from ..merge.citation_records import plan_citation_records
 from ..merge.event_records import plan_event_records
 from ..merge.family_records import plan_family_records
 from ..models.api_calls import ApiCalls
@@ -651,189 +652,21 @@ async def merge_events_tool(client, arguments: Dict) -> List[TextContent]:
     )
 
 
-@with_client
+@with_merge_client
 async def merge_citations_tool(client, arguments: Dict) -> List[TextContent]:
     """
     Merge a duplicate citation (loser) into a canonical citation (winner).
-    Redirects citation references from loser to winner across events, persons,
-    families, places, and media, then deletes loser.
-    dry_run=True by default.
+
+    Everything that cites the loser, also on nested data such as names and
+    attributes, and links in notes follow to the winner. The winner takes over
+    what it lacks; where both have different values, it keeps its own, and those
+    of the loser are reported as dropped. Citations of different sources are
+    refused.
+    dry_run=True by default. Only available with the SQLite backend.
     """
-    try:
-        winner_id = arguments.get("winner_id")
-        loser_id = arguments.get("loser_id")
-        dry_run = arguments.get("dry_run", True)
-
-        if not winner_id or not loser_id:
-            raise ValueError("winner_id and loser_id are required")
-
-        settings = get_settings()
-        tree_id = settings.gramps_tree_id
-        privacy = PrivacyFilter(client, tree_id)
-
-        winners = await client.make_api_call(
-            ApiCalls.GET_CITATIONS,
-            tree_id=tree_id,
-            params={"gramps_id": winner_id, "pagesize": 1},
-        )
-        losers = await client.make_api_call(
-            ApiCalls.GET_CITATIONS,
-            tree_id=tree_id,
-            params={"gramps_id": loser_id, "pagesize": 1},
-        )
-        if not winners:
-            return [TextContent(type="text", text=f"Winner {winner_id} nicht gefunden")]
-        if not losers:
-            return [TextContent(type="text", text=f"Loser {loser_id} nicht gefunden")]
-
-        winner_handle = winners[0]["handle"]
-        loser_handle = losers[0]["handle"]
-
-        if winner_handle == loser_handle:
-            return [TextContent(type="text", text="Winner und Loser sind identisch.")]
-
-        def _has_citation(obj: dict) -> bool:
-            return loser_handle in obj.get("citation_list", [])
-
-        def _replace_citation(cits: list) -> list:
-            """Replace loser with winner, deduplicate."""
-            new_cits: list = []
-            seen: set = set()
-            for c in cits:
-                target = winner_handle if c == loser_handle else c
-                if target not in seen:
-                    new_cits.append(target)
-                    seen.add(target)
-            return new_cits
-
-        # Scan all object types that carry citation_list
-        all_events = await client.make_api_call(
-            ApiCalls.GET_EVENTS, tree_id=tree_id, params={"pagesize": 99999}
-        )
-        all_persons = await client.make_api_call(
-            ApiCalls.GET_PEOPLE, tree_id=tree_id, params={"pagesize": 99999}
-        )
-        all_families = await client.make_api_call(
-            ApiCalls.GET_FAMILIES, tree_id=tree_id, params={"pagesize": 99999}
-        )
-        all_places = await client.make_api_call(
-            ApiCalls.GET_PLACES, tree_id=tree_id, params={"pagesize": 99999}
-        )
-        all_media = await client.make_api_call(
-            ApiCalls.GET_MEDIA, tree_id=tree_id, params={"pagesize": 99999}
-        )
-
-        affected_events = [e for e in all_events if _has_citation(e)]
-        affected_persons = [p for p in all_persons if _has_citation(p)]
-        affected_families = [f for f in all_families if _has_citation(f)]
-        affected_places = [p for p in all_places if _has_citation(p)]
-        affected_media = [m for m in all_media if _has_citation(m)]
-
-        total = (
-            len(affected_events)
-            + len(affected_persons)
-            + len(affected_families)
-            + len(affected_places)
-            + len(affected_media)
-        )
-        prefix = "[DRY RUN] " if dry_run else ""
-        lines = [
-            f"{prefix}merge_citations: {loser_id} → {winner_id}",
-            (
-                f"{total} Objekte betroffen ({len(affected_events)} Events, "
-                f"{len(affected_persons)} Personen, {len(affected_families)} Familien, "
-                f"{len(affected_places)} Orte, {len(affected_media)} Medien)"
-            ),
-            "",
-        ]
-        for e in affected_events:
-            lines.append(f"* Event: {e.get('type', '?')} ({e.get('gramps_id', '?')})")
-        for p in affected_persons:
-            name = await privacy.name(p)
-            lines.append(
-                f"* Person: {name} ({p.get('gramps_id', '?')})"
-            )
-        for f in affected_families:
-            lines.append(f"* Familie ({f.get('gramps_id', '?')})")
-        for p in affected_places:
-            lines.append(
-                f"* Ort: {p.get('name', {}).get('value', '?')} ({p.get('gramps_id', '?')})"
-            )
-        for m in affected_media:
-            lines.append(f"* Medium ({m.get('gramps_id', '?')})")
-
-        if not dry_run:
-            for event in affected_events:
-                await client.make_api_call(
-                    ApiCalls.PUT_EVENT,
-                    tree_id=tree_id,
-                    handle=event["handle"],
-                    params={
-                        "handle": event["handle"],
-                        "citation_list": _replace_citation(
-                            event.get("citation_list", [])
-                        ),
-                    },
-                )
-            for person in affected_persons:
-                await client.make_api_call(
-                    ApiCalls.PUT_PERSON,
-                    tree_id=tree_id,
-                    handle=person["handle"],
-                    params={
-                        "handle": person["handle"],
-                        "citation_list": _replace_citation(
-                            person.get("citation_list", [])
-                        ),
-                    },
-                )
-            for family in affected_families:
-                await client.make_api_call(
-                    ApiCalls.PUT_FAMILY,
-                    tree_id=tree_id,
-                    handle=family["handle"],
-                    params={
-                        "handle": family["handle"],
-                        "citation_list": _replace_citation(
-                            family.get("citation_list", [])
-                        ),
-                    },
-                )
-            for place in affected_places:
-                await client.make_api_call(
-                    ApiCalls.PUT_PLACE,
-                    tree_id=tree_id,
-                    handle=place["handle"],
-                    params={
-                        "handle": place["handle"],
-                        "citation_list": _replace_citation(
-                            place.get("citation_list", [])
-                        ),
-                    },
-                )
-            for media in affected_media:
-                await client.make_api_call(
-                    ApiCalls.PUT_MEDIA_ITEM,
-                    tree_id=tree_id,
-                    handle=media["handle"],
-                    params={
-                        "handle": media["handle"],
-                        "citation_list": _replace_citation(
-                            media.get("citation_list", [])
-                        ),
-                    },
-                )
-            await client.make_api_call(
-                ApiCalls.DELETE_CITATION, tree_id=tree_id, handle=loser_handle
-            )
-            lines.append(f"\nFertig. {loser_id} gelöscht.")
-        else:
-            lines.append("\nRe-run mit dry_run=False um anzuwenden.")
-
-        return [TextContent(type="text", text="\n".join(lines))]
-
-    except Exception as e:
-        return _format_error_response(e, "merge citations")
+    return run_record_merge(
+        client, arguments, "citation", "merge_citations", plan_citation_records
+    )
 
 
 @with_client

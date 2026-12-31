@@ -19,7 +19,7 @@ Outgoing rows of objects in the Gramps reference table.
 
 Gramps finds backlinks through this table and rewrites the rows of an object
 from its content whenever it saves the object. This module does the same for
-persons, families, events and notes stored as JSON.
+all objects stored as JSON except tags, which refer to nothing.
 """
 
 import sqlite3
@@ -58,6 +58,17 @@ _FAMILY_CHILD_LISTS: Dict[str, Dict[str, str]] = {
     "event_ref_list": {"ref": "Event"},
     "media_list": {"ref": "Media"},
     "lds_ord_list": {"place": "Place", "famc": "Family"},
+}
+# Reason: sources, citations and repositories cite nothing themselves, and the
+# attributes of sources and citations have neither notes nor citations.
+_NOTES_AND_TAGS: Dict[str, str] = {"note_list": "Note", "tag_list": "Tag"}
+_SOURCE_CHILD_LISTS: Dict[str, Dict[str, str]] = {
+    "media_list": {"ref": "Media"},
+    "reporef_list": {"ref": "Repository"},
+}
+_PLACE_CHILD_LISTS: Dict[str, Dict[str, str]] = {
+    "media_list": {"ref": "Media"},
+    "placeref_list": {"ref": "Place"},
 }
 # Lists whose entries have attributes of their own
 _LISTS_WITH_ATTRIBUTES = ("event_ref_list", "media_list")
@@ -199,12 +210,100 @@ def note_references(note: dict) -> Set[Tuple[str, str]]:
     return references
 
 
+def citation_references(citation: dict) -> Set[Tuple[str, str]]:
+    """
+    Return everything a citation refers to, directly or in embedded objects.
+
+    Args:
+        citation: Gramps citation JSON dict.
+
+    Returns:
+        Set of (class name, handle) tuples, like the result of
+        Citation.get_referenced_handles_recursively() in Gramps.
+    """
+    source = citation.get("source_handle")
+    return (
+        ({("Source", source)} if source else set())
+        | _listed_handles(citation, _NOTES_AND_TAGS)
+        | _child_references(citation, {"media_list": {"ref": "Media"}})
+    )
+
+
+def source_references(source: dict) -> Set[Tuple[str, str]]:
+    """
+    Return everything a source refers to, directly or in embedded objects.
+
+    Args:
+        source: Gramps source JSON dict.
+
+    Returns:
+        Set of (class name, handle) tuples, like the result of
+        Source.get_referenced_handles_recursively() in Gramps.
+    """
+    return _listed_handles(source, _NOTES_AND_TAGS) | _child_references(
+        source, _SOURCE_CHILD_LISTS
+    )
+
+
+def place_references(place: dict) -> Set[Tuple[str, str]]:
+    """
+    Return everything a place refers to, directly or in embedded objects.
+
+    Args:
+        place: Gramps place JSON dict.
+
+    Returns:
+        Set of (class name, handle) tuples, like the result of
+        Place.get_referenced_handles_recursively() in Gramps.
+    """
+    return _listed_handles(
+        place, {**_HANDLE_LISTS, "tag_list": "Tag"}
+    ) | _child_references(place, _PLACE_CHILD_LISTS)
+
+
+def media_references(media: dict) -> Set[Tuple[str, str]]:
+    """
+    Return everything a media object refers to, directly or in its attributes.
+
+    Args:
+        media: Gramps media JSON dict.
+
+    Returns:
+        Set of (class name, handle) tuples, like the result of
+        Media.get_referenced_handles_recursively() in Gramps.
+    """
+    return _listed_handles(
+        media, {**_HANDLE_LISTS, "tag_list": "Tag"}
+    ) | _child_references(media, {"attribute_list": {}})
+
+
+def repository_references(repository: dict) -> Set[Tuple[str, str]]:
+    """
+    Return everything a repository refers to, directly or in its addresses.
+
+    Args:
+        repository: Gramps repository JSON dict.
+
+    Returns:
+        Set of (class name, handle) tuples, like the result of
+        Repository.get_referenced_handles_recursively() in Gramps.
+    """
+    return _listed_handles(repository, _NOTES_AND_TAGS) | _child_references(
+        repository, {"address_list": {}}
+    )
+
+
 # Table -> Gramps class of its objects and the function that lists their references
 REFERENCES_BY_TABLE: Dict[str, Tuple[str, Callable[[dict], Set[Tuple[str, str]]]]] = {
     "person": ("Person", person_references),
     "family": ("Family", family_references),
     "event": ("Event", event_references),
     "note": ("Note", note_references),
+    "citation": ("Citation", citation_references),
+    "source": ("Source", source_references),
+    "place": ("Place", place_references),
+    "media": ("Media", media_references),
+    "repository": ("Repository", repository_references),
 }
 
 

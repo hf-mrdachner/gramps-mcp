@@ -356,6 +356,43 @@ def replace_reference(obj: dict, field: str, old: str, new: str) -> Optional[Lis
     return changes
 
 
+def replace_nested_handle(obj: Any, field: str, old: str, new: str) -> bool:
+    """
+    Replace a handle in all lists of one name, at any depth of an object.
+
+    Names, addresses, attributes and references have citations and notes of
+    their own, so all of these lists are searched.
+
+    Args:
+        obj: Gramps JSON dict, or any value inside it; modified in place.
+        field: Name of the lists, "citation_list" or "note_list".
+        old: Handle of the deleted record.
+        new: Handle of the record that replaces it; it is listed only once in
+            each list that had the old one.
+
+    Returns:
+        True if anything was replaced.
+    """
+    if isinstance(obj, list):
+        # Reason: a list and not a generator, because any() would stop early.
+        return any([replace_nested_handle(item, field, old, new) for item in obj])
+    if not isinstance(obj, dict):
+        return False
+    changed = False
+    for name, value in obj.items():
+        if name != field:
+            changed |= replace_nested_handle(value, field, old, new)
+        elif isinstance(value, list) and old in value:
+            first = min(value.index(handle) for handle in (old, new) if handle in value)
+            obj[name] = [
+                new if i == first else handle
+                for i, handle in enumerate(value)
+                if i == first or handle not in (old, new)
+            ]
+            changed = True
+    return changed
+
+
 def merge_event_indices(
     kept: dict, other: dict, positions: Dict[int, int]
 ) -> List[str]:
