@@ -21,13 +21,18 @@ Provides clean, direct formatting of place data from handles.
 """
 
 import logging
+from typing import Any
 
+from .._gramps_schema import NUMBER_NAMES
 from ..client import GrampsAPIError
 from ..models.api_calls import ApiCalls
 from .date_handler import format_date
 from .url_utils import url_description
 
 logger = logging.getLogger(__name__)
+
+_GREGORIAN = 0
+_CALENDARS = {number: name.title() for name, number in NUMBER_NAMES["calendar"].items()}
 
 
 async def format_place(client, tree_id: str, handle: str, inline: bool = False) -> str:
@@ -152,6 +157,43 @@ async def _build_place_hierarchy(client, tree_id: str, place_data: dict) -> str:
     return ", ".join(place_names) if place_names else ""
 
 
+def _name_date(date: Any) -> str:
+    """
+    Return the date of a place name, with its calendar unless it is Gregorian.
+
+    Args:
+        date (Any): Date from either backend; it may be missing or damaged.
+
+    Returns:
+        str: Text for the user, or an empty string without a readable date.
+    """
+    if not isinstance(date, dict):
+        return ""
+
+    def number(value: Any) -> int:
+        """Return a number of the date, 0 if it is null or damaged."""
+        return value if isinstance(value, int) else 0
+
+    values = date.get("dateval")
+    # Reason: the local backends call the text of a date "string".
+    texts = [date.get("text"), date.get("string")]
+    shown = format_date(
+        {
+            "text": next((t for t in texts if t and isinstance(t, str)), ""),
+            "dateval": [number(v) for v in values] if isinstance(values, list) else [],
+            "modifier": number(date.get("modifier")),
+            "quality": number(date.get("quality")),
+        }
+    )
+    if shown == "date unknown":
+        return ""
+    calendar = number(date.get("calendar"))
+    if calendar == _GREGORIAN:
+        return shown
+    # Reason: whoever types the names again must not change the calendar.
+    return f"{shown} [{_CALENDARS.get(calendar, 'unknown calendar')}]"
+
+
 def alternate_names_line(place_data: dict) -> str:
     """
     Return the alternate names of a place with their languages and dates.
@@ -168,12 +210,8 @@ def alternate_names_line(place_data: dict) -> str:
         name = entry if isinstance(entry, dict) else {"value": entry}
         if not name.get("value"):
             continue
-        date = name.get("date") if isinstance(name.get("date"), dict) else {}
-        # Reason: the local backends call the text of a date "string".
-        text = date.get("text") or date.get("string")
-        shown = format_date({**date, "text": text})
-        details = [name.get("lang"), shown if shown != "date unknown" else ""]
-        details = [detail for detail in details if detail]
+        details = [name.get("lang"), _name_date(name.get("date"))]
+        details = [str(detail) for detail in details if detail]
         suffix = f" ({', '.join(details)})" if details else ""
         names.append(f"{name['value']}{suffix}")
     return f"Alternate names: {'; '.join(names)}" if names else ""

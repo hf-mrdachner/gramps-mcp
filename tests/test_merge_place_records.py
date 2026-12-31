@@ -220,6 +220,16 @@ class TestNames:
         assert (place["alt_names"] or []) == [*(own_alternates or []), *added]
         assert (f"+{len(added)} alt_names: '" in text) == bool(added)
 
+    @pytest.mark.parametrize("own", [None, [], ["c1"]])
+    async def test_other_data_of_a_name(self, conn, own):
+        """Keys Gramps does not know there count, too, unless they are equal."""
+        _add_place(conn, 1, {**_name("A"), "citation_list": own})
+        cited = {**_name("A"), "citation_list": ["c1"], "note_list": []}
+        _add_place(conn, 2, cited, title="")
+        await _merge(conn)
+        expected = [] if own else [cited]
+        assert _load(conn, "place", "p1")["alt_names"] == expected
+
     async def test_missing_name(self, conn):
         """A place without a name gets that of the loser, not as an alternate."""
         _add_place(conn, 1, name=None, title="")

@@ -60,11 +60,39 @@ def test_xml_without_names():
             [{"value": "B", "date": {"modifier": 6, "text": "once"}}],
             "Alternate names: B (once)",
         ),
+        # Another calendar would be lost if the date were typed again without it
+        (
+            [{"value": "B", "date": {"dateval": [0, 0, 1700, False], "calendar": 1}}],
+            "Alternate names: B (1700 [Julian])",
+        ),
+        (
+            [{"value": "B", "date": {"dateval": [0, 0, 1700, False], "calendar": -1}}],
+            "Alternate names: B (1700 [unknown calendar])",
+        ),
     ],
 )
 def test_line(names, expected):
     """All forms that a backend returns are shown."""
     assert alternate_names_line({"alt_names": names}) == expected
+
+
+@pytest.mark.parametrize(
+    "date,shown",
+    [
+        ({"dateval": [0, 0, None, False]}, ""),
+        ({"dateval": [None, None, 1900, None]}, " (1900)"),
+        ({"dateval": [0, 0, "x", False]}, ""),
+        ({"dateval": 7}, ""),
+        ({"dateval": [0, 0, 1900], "modifier": [], "quality": None}, " (1900)"),
+        ({"dateval": [0, 0, 1900], "calendar": None, "text": 5}, " (1900)"),
+        ({"dateval": [0, 0, 1900, 0, 0, 0, None, 0], "modifier": 5}, " (from 1900)"),
+        ("x", ""),
+    ],
+)
+def test_damaged_dates(date, shown):
+    """A date that cannot be read does not hide the name or the place."""
+    names = [{"value": "B", "date": date}]
+    assert alternate_names_line({"alt_names": names}) == f"Alternate names: B{shown}"
 
 
 async def test_tools_show_the_names():

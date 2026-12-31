@@ -98,12 +98,20 @@ def _is_covered(name: dict, stored: List[dict]) -> bool:
         stored: Complete PlaceName dicts the place already has.
 
     Returns:
-        True if one of them has the same text, and also the language and date
-        unless the name has none.
+        True if one of them has the same text, and also the language, the date
+        and any other data unless the name has none.
     """
     language, date = _text(name.get("lang")), _value_key("date", name.get("date"))
+    # Reason: Gramps knows no other keys, but earlier writes may have stored some,
+    # such as citations.
+    extra = {
+        key: value
+        for key, value in name.items()
+        if key not in ("_class", "value", "lang", "date") and _value_key(key, value)
+    }
     return any(
         _text(name.get("value")) == _text(other.get("value"))
+        and all(value == other.get(key) for key, value in extra.items())
         and language in ("", _text(other.get("lang")))
         and (date is None or date == _value_key("date", other.get("date")))
         for other in stored
