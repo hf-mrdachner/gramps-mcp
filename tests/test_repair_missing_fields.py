@@ -28,6 +28,7 @@ from repair_missing_fields import (  # noqa: E402
     repair_citation_secondary_columns,
     repair_event_secondary_columns,
     repair_family_secondary_columns,
+    repair_person_secondary_columns,
     repair_place_secondary_columns,
 )
 
@@ -304,3 +305,70 @@ def _insert_place(conn, enclosed_by, parents):
         (json.dumps(data), enclosed_by),
     )
     conn.commit()
+
+
+class TestDamagedRows:
+    """One damaged row must not undo the repair of all others."""
+
+    def test_event_without_place_gets_the_empty_string(self, conn):
+        _insert_event(conn, "h_ev1", "E0001", place_col="h_deleted", json_place="")
+
+        assert repair_event_secondary_columns(conn, dry_run=False) == (1, 1)
+
+        assert conn.execute("SELECT place FROM event").fetchone()["place"] == ""
+
+    def test_null_column_of_event_without_place_not_reported(self, conn):
+        _insert_event(conn, "h_ev1", "E0001", place_col=None, json_place="")
+
+        assert repair_event_secondary_columns(conn, dry_run=False) == (1, 0)
+
+    @pytest.mark.parametrize("damaged", ["null", "[]", "{", "1", None])
+    def test_script_skips_rows_without_an_object(
+        self, tmp_path, monkeypatch, capsys, damaged
+    ):
+        path = tmp_path / "test.db"
+        file_conn = sqlite3.connect(path)
+        file_conn.executescript(_SCHEMA)
+        tables = "person family event citation source media place note repository"
+        for table in tables.split():
+            file_conn.execute(
+                f"INSERT INTO {table} (handle, json_data) VALUES ('a_bad', ?)",
+                (damaged,),
+            )
+        _insert_place(file_conn, None, ["h_parent"])
+        monkeypatch.setattr(sys, "argv", ["repair_missing_fields.py", str(path)])
+
+        main()
+
+        assert "WARN: place/a_bad" in capsys.readouterr().out
+        rows = file_conn.execute("SELECT handle, json_data, enclosed_by FROM place")
+        found = {handle: rest for handle, *rest in rows}
+        assert found["a_bad"] == [damaged, None]
+        assert found["h_place"][1] == "h_parent"
+        file_conn.close()
+
+    @pytest.mark.parametrize("refs", ['[null, {"ref": "h_parent"}]', "5"])
+    def test_damaged_parent_list_does_not_stop_the_repair(self, conn, refs):
+        _insert_place(conn, None, ["h_parent"])
+        conn.execute(
+            "INSERT INTO place (handle, json_data) VALUES ('a_bad', ?)",
+            (f'{{"placeref_list": {refs}}}',),
+        )
+
+        repair_place_secondary_columns(conn, dry_run=False)
+
+        rows = dict(conn.execute("SELECT handle, enclosed_by FROM place").fetchall())
+        assert rows["h_place"] == "h_parent"
+        assert rows["a_bad"] == ("" if refs == "5" else "h_parent")
+
+    @pytest.mark.parametrize("name", ["null", '{"surname_list": [null]}'])
+    def test_damaged_name_does_not_stop_the_repair(self, conn, name):
+        conn.execute(
+            "INSERT INTO person (handle, json_data) VALUES ('a_bad', ?)",
+            (f'{{"primary_name": {name}}}',),
+        )
+
+        assert repair_person_secondary_columns(conn, dry_run=False) == (1, 1)
+
+        row = conn.execute("SELECT surname, given_name FROM person").fetchone()
+        assert tuple(row) == ("", "")

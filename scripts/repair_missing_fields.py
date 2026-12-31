@@ -25,7 +25,7 @@ Usage:
 import argparse
 import json
 import sqlite3
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 # Import canonical templates and sub-object denormalisers from the package.
 from gramps_mcp._gramps_sqlite import _denorm_date, _empty_gramps_json, _secondaries
@@ -350,6 +350,29 @@ def repair_object(obj_type: str, data: Dict) -> bool:
 _TABLES = ["person", "family", "event", "citation", "source", "media", "place", "note", "repository"]
 
 
+def _load_object(table: str, handle: str, json_data: Any) -> Optional[Dict]:
+    """
+    Parse the JSON of a row, with a warning if it holds no object.
+
+    Args:
+        table: Table name, for the warning.
+        handle: Handle of the row, for the warning.
+        json_data: Content of the json_data column.
+
+    Returns:
+        The object, or None if the row has to be skipped.
+    """
+    try:
+        data = json.loads(json_data)
+    except Exception as exc:
+        print(f"  WARN: {table}/{handle}: JSON parse error: {exc}")
+        return None
+    if not isinstance(data, dict):
+        print(f"  WARN: {table}/{handle}: JSON is not an object")
+        return None
+    return data
+
+
 def repair_table(
     conn: sqlite3.Connection,
     table: str,
@@ -362,10 +385,8 @@ def repair_table(
     fixed = 0
     for row in rows:
         handle = row[0]
-        try:
-            data = json.loads(row[1])
-        except Exception as exc:
-            print(f"  WARN: {table}/{handle}: JSON parse error: {exc}")
+        data = _load_object(table, handle, row[1])
+        if data is None:
             continue
         if repair_object(table, data):
             fixed += 1
@@ -392,20 +413,15 @@ def repair_person_secondary_columns(
     ).fetchall()
     fixed = 0
     for handle, jdata in rows:
-        try:
-            data = json.loads(jdata)
-        except Exception as exc:
-            print(f"  WARN: person/{handle}: JSON parse error: {exc}")
+        data = _load_object("person", handle, jdata)
+        if data is None:
             continue
-        pn = data.get("primary_name", {})
-        sl = pn.get("surname_list", [])
-        surname = sl[0].get("surname") or "" if sl else ""
-        given_name = pn.get("first_name") or ""
+        columns = _secondaries("person", data)
         fixed += 1
         if not dry_run:
             conn.execute(
                 "UPDATE person SET surname=?, given_name=? WHERE handle=?",  # noqa: S608
-                (surname, given_name, handle),
+                (columns["surname"], columns["given_name"], handle),
             )
     return len(rows), fixed
 
@@ -428,10 +444,8 @@ def repair_family_secondary_columns(
     ).fetchall()
     fixed = 0
     for handle, jdata, col_father, col_mother in rows:
-        try:
-            data = json.loads(jdata)
-        except Exception as exc:
-            print(f"  WARN: family/{handle}: JSON parse error: {exc}")
+        data = _load_object("family", handle, jdata)
+        if data is None:
             continue
         json_father = data.get("father_handle") or None
         json_mother = data.get("mother_handle") or None
@@ -466,14 +480,11 @@ def _repair_single_ref_column(
     ).fetchall()
     fixed = 0
     for handle, jdata, col_val in rows:
-        try:
-            data = json.loads(jdata)
-        except Exception as exc:
-            print(f"  WARN: {table}/{handle}: JSON parse error: {exc}")
+        data = _load_object(table, handle, jdata)
+        if data is None:
             continue
-        json_val = data.get(column) or None
-        col_val = col_val or None
-        if col_val == json_val:
+        json_val = _secondaries(table, data)[column]
+        if (col_val or None) == (json_val or None):
             continue
         fixed += 1
         if not dry_run:
@@ -522,10 +533,8 @@ def repair_place_secondary_columns(
     ).fetchall()
     fixed = 0
     for handle, jdata, col_val in rows:
-        try:
-            data = json.loads(jdata)
-        except Exception as exc:
-            print(f"  WARN: place/{handle}: JSON parse error: {exc}")
+        data = _load_object("place", handle, jdata)
+        if data is None:
             continue
         json_val = _secondaries("place", data)["enclosed_by"]
         if col_val == json_val:

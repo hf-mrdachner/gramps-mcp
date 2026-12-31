@@ -330,3 +330,85 @@ def test_delete_accepts_a_person_without_a_name(db):
 
     assert _json(db, "person", "i4")["citation_list"] == []
     assert _value(db, "person", "i4", "surname") == ""
+
+
+# ---------------------------------------------------------------------------
+# IDs in put(), and damaged lists
+# ---------------------------------------------------------------------------
+
+
+def test_merge_places_keeps_ids_that_only_the_column_has(db):
+    """Redirected places and events do not get a new ID."""
+    winner = db.put("place", {"private": False, "title": "Town"})
+    records = (("place", "p3"), ("event", "e1"))
+    known = [_value(db, *record, "gramps_id") for record in records]
+    _patch(db, "place", "p3", "$.gramps_id", None)
+    db._conn.execute(
+        "UPDATE event SET json_data=json_remove(json_data, '$.gramps_id') "
+        "WHERE handle='e1'"
+    )
+    ids = {
+        "winner_id": winner["gramps_id"],
+        "loser_id": _value(db, "place", "p2", "gramps_id"),
+        "dry_run": False,
+    }
+    client = object.__new__(GrampsSqliteClient)
+    client._db, client._db_path, client._report_cache = db, ":memory:", {}
+    asyncio.run(merge_places_tool.__wrapped__(client, ids))
+
+    assert [_value(db, *record, "gramps_id") for record in records] == known
+    assert _value(db, "place", "p3", "enclosed_by") == winner["handle"]
+    assert _mismatches(db._conn) == []
+
+
+def test_put_prefers_an_explicit_id_then_the_json_then_the_column(db):
+    """Only an object without any known ID gets the next free one."""
+    db._conn.execute("UPDATE place SET gramps_id='P0050' WHERE handle='p1'")
+    assert db.put("place", {"handle": "p1"})["gramps_id"] == "P0001"
+    assert db.put("place", {"handle": "p1", "gramps_id": "X1"})["gramps_id"] == "X1"
+    _patch(db, "place", "p1", "$.gramps_id", None)
+    assert db.put("place", {"handle": "p1", "gramps_id": "X2"})["gramps_id"] == "X2"
+    _patch(db, "place", "p1", "$.gramps_id", None)
+    assert db.put("place", {"handle": "p1"})["gramps_id"] == "X2"
+    _patch(db, "place", "p1", "$.gramps_id", None)
+    db._conn.execute("UPDATE place SET gramps_id=NULL WHERE handle='p1'")
+    assert db.put("place", {"handle": "p1"})["gramps_id"] == "P0004"
+
+
+@pytest.mark.parametrize("damaged", [None, "p1"])
+def test_delete_accepts_a_damaged_first_parent(db, damaged):
+    """An entry that is no reference is ignored."""
+    refs = _json(db, "place", "p3")["placeref_list"]
+    _patch(db, "place", "p3", "$.placeref_list", [damaged, *refs])
+
+    _delete(db, "place", "p2")
+
+    assert _json(db, "place", "p3")["placeref_list"] == [damaged]
+    assert _value(db, "place", "p3", "enclosed_by") == ""
+
+
+def test_a_valid_parent_after_a_damaged_one_counts(db):
+    """The place stays below the parent that can be read."""
+    refs = _json(db, "place", "p3")["placeref_list"]
+    _patch(db, "place", "p3", "$.placeref_list", [None, *refs])
+
+    db.put("place", {"handle": "p3", "title": "New"})
+
+    assert _value(db, "place", "p3", "enclosed_by") == "p2"
+
+
+def test_delete_accepts_a_damaged_surname(db):
+    """The same holds for the list of surnames."""
+    _patch(db, "person", "i4", "$.primary_name.surname_list", [None])
+
+    _delete(db, "citation", "c1")
+
+    assert _value(db, "person", "i4", "surname") == ""
+
+
+def test_delete_of_a_place_leaves_the_empty_string_of_gramps(db):
+    """An event without a place has an empty string, not null."""
+    _delete(db, "place", "p2")
+
+    assert _json(db, "event", "e1")["place"] == ""
+    assert _value(db, "event", "e1", "place") == ""

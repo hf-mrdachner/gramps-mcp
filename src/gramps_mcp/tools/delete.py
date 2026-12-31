@@ -250,7 +250,7 @@ def _remove_handle_from_json(data: Dict, handle: str) -> Tuple[Dict, List[str]]:
 
     for f in _NULLABLE_HANDLE_FIELDS:
         if data.get(f) == handle:
-            data[f] = None
+            data[f] = "" if f == "place" else None  # as Gramps does
             affected.append(f)
 
     for f in _PLAIN_LIST_FIELDS:
