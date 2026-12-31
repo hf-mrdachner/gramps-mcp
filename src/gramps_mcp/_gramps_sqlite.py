@@ -1046,13 +1046,15 @@ def _place_name(place: Dict) -> Any:
 
 
 def _rename_title(place: Dict, old_name: Any) -> None:
-    """Put a changed name of a place at the start of its title, in place."""
-    name = _place_name(place)
-    # Reason: a title may differ from the name on purpose.
-    if name and name != old_name:
-        title = place.get("title") or ""
-        suffix = title.split(",", 1)[1] if "," in title else None
-        place["title"] = name if suffix is None else f"{name},{suffix}"
+    """Carry a changed name of a place over to a title made from it, in place."""
+    name, title = _place_name(place), place.get("title") or ""
+    if not name or name == old_name:
+        return
+    if not title or title == old_name:
+        place["title"] = name
+    elif old_name and title.startswith(f"{old_name},"):
+        # Reason: any other title was chosen on purpose.
+        place["title"] = name + title[len(old_name) :]
 
 
 # Field renames: our key → Gramps JSON key (only where they differ)

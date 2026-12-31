@@ -45,6 +45,7 @@ from .client import GrampsAPIError
 
 _EMPTY_DATEVAL: Tuple = (0, 0, 0, False)
 _RANGE, _SPAN, _TEXT_ONLY = 4, 5, 6
+_WHOLE_IMAGE = (0, 0, 100, 100)
 _NUMBER_TEXT = re.compile(r"\s*[+-]?\d+\s*")
 
 
@@ -131,7 +132,11 @@ def _complete_number_name(field: Field, value: Any, path: str, strict: bool) -> 
         if len(parts) != 2:
             return _refuse(value, path, "a number or [month, day]", strict)
         return parts
-    return _complete_scalar(field, value, path, strict)
+    number = _complete_scalar(field, value, path, strict)
+    if isinstance(number, int) and number not in names.values():
+        # Reason: Gramps uses these numbers as positions in its lists of names.
+        return _refuse(value, path, f"one of {list(names)}", strict)
+    return number
 
 
 def _complete_dateval(value: Any, path: str, strict: bool) -> Any:
@@ -156,6 +161,12 @@ def _complete_dateval(value: Any, path: str, strict: bool) -> Any:
 def _complete_numbers(field: Field, value: list, path: str, strict: bool) -> Any:
     """Return the corners of a region in an image, or the ranges of a text tag."""
     if field.kind == "rect":
+        if len(value) == len(_WHOLE_IMAGE):
+            # Reason: Gramps reads a missing corner as that of the whole image.
+            value = [
+                corner if part is None else part
+                for part, corner in zip(value, _WHOLE_IMAGE)
+            ]
         numbers = [_complete_scalar(NUMBER, part, path, strict) for part in value]
         if strict and not numbers:
             return None

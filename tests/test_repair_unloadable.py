@@ -1,7 +1,9 @@
 """Tests that repair_missing_fields.py completes records Gramps cannot load."""
 
 import json
+import os
 import sqlite3
+import subprocess
 import sys
 from pathlib import Path
 
@@ -228,6 +230,7 @@ class TestUnloadableObjects:
             {"media_list": [{"_class": "MediaRef", "media_handle": "m1"}]},
             {"type": {"_class": "EventType", "value": "13"}},
             {"note_list": [{"ref": "n1"}]},
+            {"media_list": [{"ref": "m1", "rect": [10, 20, None, None]}]},
         )
 
         assert events[0]["date"]["dateval"] == [1, 2, 1850, False]
@@ -235,6 +238,7 @@ class TestUnloadableObjects:
         assert events[1]["media_list"][0]["ref"] == "m1"
         assert events[2]["type"]["value"] == 13
         assert events[3]["note_list"] == ["n1"]
+        assert events[4]["media_list"][0]["rect"] == [10, 20, 100, 100]
         assert "WARN" not in output
 
     @pytest.mark.parametrize(
@@ -247,6 +251,7 @@ class TestUnloadableObjects:
             ({"media_list": [{"ref": "m", "rect": [1]}]}, "media_list[0].rect"),
             ({"date": {"_class": "Date", "modifier": "perhaps"}}, "date.modifier"),
             ({"date": {"_class": "Date", "dateval": ["x", 1, 2]}}, "date.dateval"),
+            ({"date": {"_class": "Date", "calendar": 1850}}, "date.calendar"),
             ({"note_list": [5]}, "note_list[0]"),
             ({"description": ["x"]}, "description"),
             ({"place": 5}, "place"),
@@ -357,3 +362,59 @@ class TestUnloadableObjects:
         _, output, _ = self._run(path, monkeypatch, capsys)
 
         assert "cannot repair: text.tags[0].value is not a text" in output
+
+    def test_output_that_cannot_show_an_id_does_not_stop_the_run(self, path):
+        broken = {"gramps_id": "\u01411", "attribute_list": ["x"]}
+        self._fill(path, {**_UNLOADABLE, "event": broken})
+        script = Path(__file__).resolve().parent.parent / "scripts"
+        conn = sqlite3.connect(path)
+        with conn:
+            conn.execute("UPDATE event SET gramps_id=?", (broken["gramps_id"],))
+
+        result = subprocess.run(
+            [sys.executable, str(script / "repair_missing_fields.py"), str(path)],
+            env={**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"},
+            capture_output=True,
+        )
+
+        assert result.returncode == 0, result.stderr
+        assert b"WARN: event/h1 (\\u01411): cannot repair" in result.stdout
+        source = conn.execute("SELECT json_data FROM source").fetchone()[0]
+        conn.close()
+        assert problems(json.loads(source), "Source") == []
+
+    @pytest.mark.parametrize("option", [["--dry-run"], []])
+    @pytest.mark.parametrize(
+        "table, field",
+        [
+            ("family", "father_handle"),
+            ("event", "place"),
+            ("citation", "source_handle"),
+            ("place", "placeref_list"),
+            ("person", "primary_name"),
+        ],
+    )
+    def test_handle_sqlite_cannot_store(
+        self, path, monkeypatch, capsys, table, field, option
+    ):
+        value = {
+            "placeref_list": [{"_class": "PlaceRef", "ref": "\ud800"}],
+            "primary_name": {"_class": "Name", "first_name": "\ud800"},
+        }.get(field, "\ud800")
+        built = {"handle": "h2", "gramps_id": "X2", "change": 1}
+        data = {**_build_gramps_json(table, built, None), field: value}
+        self._fill(path, _UNLOADABLE)
+        conn = sqlite3.connect(path)
+        with conn:
+            conn.execute(
+                f"INSERT INTO {table} (handle, gramps_id, json_data) VALUES (?,?,?)",
+                ("h2", "X2", json.dumps(data)),
+            )
+        monkeypatch.setattr(sys, "argv", ["repair", str(path), *option])
+
+        main()
+
+        assert f"WARN: {table}/h2 (X2): skipped" in capsys.readouterr().out
+        source = json.loads(conn.execute("SELECT json_data FROM source").fetchone()[0])
+        conn.close()
+        assert (problems(source, "Source") == []) is not bool(option)

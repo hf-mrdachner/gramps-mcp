@@ -84,6 +84,8 @@ def _is_scalar_ok(field: Field, value: Any) -> bool:
         return _is_numbers(value, 2)
     if field.kind == "flag":
         return isinstance(value, int) and value in (0, 1)
+    if field.kind in NUMBER_NAMES and value not in NUMBER_NAMES[field.kind].values():
+        return False
     # Reason: true for 1 comes from check boxes in Gramps and does no harm.
     return isinstance(value, int)
 
@@ -121,7 +123,7 @@ def _check_field(field: Field, value: Any, path: str) -> Iterator[Problem]:
             elif not isinstance(entry, str):
                 yield f"{path}[{index}]", "is not a handle"
     elif field.kind != "dateval" and not _is_scalar_ok(field, value):
-        named = "number" if field.kind in NUMBER_NAMES else field.kind
+        named = "valid number" if field.kind in NUMBER_NAMES else field.kind
         yield path, f"is not a {named}"
 
 

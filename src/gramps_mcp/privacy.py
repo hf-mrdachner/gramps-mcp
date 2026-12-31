@@ -216,6 +216,14 @@ class PrivacyFilter:
         ]
         return bool(living) and check(living)
 
+    async def couple_living(self, family: dict) -> bool:
+        """Return True if privacy mode is on and a partner may be living."""
+        if not self.active:
+            return False
+        if self._local:
+            return self._local.family_living(family)
+        return await self._web_family_living(family)
+
     async def _web_event_private(self, handle: str, check=any) -> bool:
         """Web counterpart of LocalPrivacy.event_private."""
         event, backlinks = await self._web_backlinks(ApiCalls.GET_EVENT, handle)

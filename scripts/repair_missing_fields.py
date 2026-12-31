@@ -32,6 +32,7 @@ import argparse
 import json
 import re
 import sqlite3
+import sys
 from typing import Any, Dict, List, Optional, Tuple
 
 from gramps_mcp._gramps_check import find_problems
@@ -119,10 +120,13 @@ def repair_table(
         # Reason: one damaged row must not undo the repair of all others.
         try:
             changed = repair_object(table, data)
+            repaired = json.dumps(data, ensure_ascii=False)
+            # Reason: fails for text SQLite cannot store, also in a dry run.
+            repaired.encode()
             if changed and not dry_run:
                 conn.execute(
                     f"UPDATE {table} SET json_data=? WHERE handle=?",  # noqa: S608
-                    (json.dumps(data, ensure_ascii=False), handle),
+                    (repaired, handle),
                 )
             problems = find_problems(OBJECT_CLASS[table], data)
         except Exception as exc:
@@ -148,6 +152,8 @@ def _expected_columns(table: str, handle: str, data: Dict) -> Optional[Dict[str,
     """
     try:
         columns = _secondaries(table, data)
+        for value in columns.values():
+            str(value).encode()
     except (AttributeError, TypeError, ValueError):
         columns = {"json_data": None, "": []}
     if any(isinstance(value, (dict, list)) for value in columns.values()):
@@ -394,6 +400,8 @@ def main() -> None:
         help="Scan and report without writing anything",
     )
     args = parser.parse_args()
+    # Reason: a character the output cannot show must not undo the repair.
+    sys.stdout.reconfigure(errors="backslashreplace")
 
     print(f"{'[DRY RUN] ' if args.dry_run else ''}Repairing: {args.db_path}")
 

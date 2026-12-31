@@ -149,3 +149,57 @@ async def test_relationship_is_shown(family_db, number, shown):
         await client.close()
 
     assert f"\n{shown}\n" in text
+
+
+async def _detail(path, **changes) -> str:
+    """Change JSON values of all families and return what get_family shows."""
+    conn = sqlite3.connect(path)
+    with conn:
+        for json_path, value in changes.items():
+            conn.execute(
+                "UPDATE family SET json_data=json_set(json_data, ?, json(?))",
+                ["$." + json_path.replace("__", "."), json.dumps(value)],
+            )
+    conn.close()
+    client = GrampsSqliteClient(str(path), read_only=True)
+    try:
+        return await format_family_detail(client, "default", "h_fa_smith")
+    finally:
+        await client.close()
+
+
+_OWN_TYPE = {"_class": "FamilyRelType", "value": 4, "string": "Secretly engaged"}
+
+
+@pytest.mark.parametrize("partner", ["father_handle", "mother_handle"])
+async def test_privacy_hides_relationship_of_living_couple(
+    family_db, monkeypatch, partner
+):
+    # Jane is living, John is deceased
+    changes = {"type": _OWN_TYPE, "father_handle": None, "mother_handle": None}
+    changes[partner] = "h_pe_jane"
+    monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
+    text = await _detail(family_db, **changes)
+    assert "Secretly" not in text
+    assert "\n[Living]:\n" in text
+
+    monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "false")
+    assert "\nSecretly engaged:\n" in await _detail(family_db)
+
+
+async def test_privacy_keeps_relationship_of_deceased_couple(family_db, monkeypatch):
+    monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
+    text = await _detail(family_db, type=_OWN_TYPE, mother_handle=None)
+    assert "\nSecretly engaged:\n" in text
+
+
+async def test_privacy_hides_how_a_living_child_belongs_to_the_family(
+    family_db, monkeypatch
+):
+    foster = {"_class": "ChildRefType", "value": 5, "string": ""}
+    child = {"_class": "ChildRef", "ref": "h_pe_child", "frel": foster, "mrel": foster}
+    monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
+    assert "Foster" not in await _detail(family_db, child_ref_list=[child])
+
+    monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "false")
+    assert "[Foster]" in await _detail(family_db)
