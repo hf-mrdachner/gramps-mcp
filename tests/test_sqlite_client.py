@@ -11,6 +11,7 @@ Run with:
 import json
 
 import pytest
+from gramps_schema import SCHEMA
 
 from gramps_mcp.client import GrampsAPIError
 from gramps_mcp.models.api_calls import ApiCalls
@@ -350,16 +351,7 @@ class TestSearchCandidatesPrefilter:
 
         conn = sqlite3.connect(":memory:")
         conn.row_factory = sqlite3.Row
-        conn.executescript(
-            """
-            CREATE TABLE event (
-                handle VARCHAR(50) PRIMARY KEY NOT NULL,
-                json_data TEXT, gramps_id TEXT,
-                description TEXT, place VARCHAR(50),
-                change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
-            );
-            """
-        )
+        conn.executescript(SCHEMA)
         data = {
             "_class": "Event", "handle": "h_clean_001", "gramps_id": "E0099",
             "type": {"_class": "EventType", "value": 12, "string": ""},
@@ -402,17 +394,7 @@ class TestSearchCandidatesPrefilter:
 
         conn = sqlite3.connect(":memory:")
         conn.row_factory = sqlite3.Row
-        conn.executescript(
-            """
-            CREATE TABLE person (
-                handle VARCHAR(50) PRIMARY KEY NOT NULL,
-                given_name TEXT, surname TEXT, json_data TEXT,
-                gramps_id TEXT, gender INTEGER,
-                death_ref_index INTEGER DEFAULT -1, birth_ref_index INTEGER DEFAULT -1,
-                change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
-            );
-            """
-        )
+        conn.executescript(SCHEMA)
         data = {
             "_class": "Person", "handle": "h1", "gramps_id": "I0099", "gender": 1,
             "primary_name": {
@@ -488,17 +470,7 @@ class TestTextMatchAlternateNames:
 
         conn = sqlite3.connect(":memory:")
         conn.row_factory = sqlite3.Row
-        conn.executescript(
-            """
-            CREATE TABLE person (
-                handle VARCHAR(50) PRIMARY KEY NOT NULL,
-                given_name TEXT, surname TEXT, json_data TEXT,
-                gramps_id TEXT, gender INTEGER,
-                death_ref_index INTEGER DEFAULT -1, birth_ref_index INTEGER DEFAULT -1,
-                change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
-            );
-            """
-        )
+        conn.executescript(SCHEMA)
         data = {
             "_class": "Person", "handle": "h1", "gramps_id": "I0099", "gender": 1,
             "primary_name": _name("Robert", "Stevens"),
@@ -763,12 +735,7 @@ class TestReadOnlyMode:
         # Create a minimal empty SQLite file
         db_path = tmp_path / "ro_test.sqlite"
         conn = sqlite3.connect(str(db_path))
-        conn.execute(
-            "CREATE TABLE person (handle TEXT PRIMARY KEY, gramps_id TEXT, "
-            "json_data TEXT, given_name TEXT, surname TEXT, gender INTEGER, "
-            "birth_ref_index INTEGER DEFAULT -1, death_ref_index INTEGER DEFAULT -1, "
-            "change INTEGER DEFAULT 0, private INTEGER DEFAULT 0)"
-        )
+        conn.executescript(SCHEMA)
         conn.commit()
         conn.close()
 

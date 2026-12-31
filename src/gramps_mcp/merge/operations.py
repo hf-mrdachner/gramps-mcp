@@ -27,8 +27,9 @@ both from MCP tools and standalone scripts.
 import json
 import sqlite3
 import time
-from typing import Dict, List, Optional, Set, Tuple, Union
+from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
+from .._gramps_sqlite import _secondaries
 from ..privacy import LocalPrivacy
 from .backlinks import (
     BacklinkMerge,
@@ -59,7 +60,6 @@ from .events import (
     with_replaced_events,
 )
 from .names import merge_names
-from .names import primary_surname as _primary_surname
 from .references import rebuild_person_references
 
 
@@ -87,6 +87,14 @@ def _item_key(item: Union[dict, str]) -> str:
     # Reason: embedded objects have no identity of their own, so only entries
     # that are equal in every property count as duplicates.
     return json.dumps(item, sort_keys=True)
+
+
+def _person_columns(person: dict) -> Dict[str, Any]:
+    """Return the columns of the person table except the handle."""
+    return {
+        "json_data": json.dumps(person, ensure_ascii=False),
+        **_secondaries("person", person),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -240,12 +248,11 @@ def _commit_merge(
         loser_family_handles: Family handles from loser's family/parent_family lists;
             used for a targeted fetch instead of a full table scan.
     """
+    columns = _person_columns(wp)
+    assignments = ", ".join(f"{name}=?" for name in columns)
     conn.execute(
-        "UPDATE person SET json_data=?, given_name=?, surname=? WHERE handle=?",
-        (json.dumps(wp, ensure_ascii=False),
-         wp["primary_name"].get("first_name") or "",
-         _primary_surname(wp["primary_name"]),
-         winner_handle),
+        f"UPDATE person SET {assignments} WHERE handle=?",
+        (*columns.values(), winner_handle),
     )
 
     # Only fetch families that actually reference the loser — O(k) not O(N)
@@ -360,14 +367,11 @@ def _restore_person(
             f"Split {later} to restore it."
         )
 
-    given = lp.get("primary_name", {}).get("first_name", "")
-    surname = _primary_surname(lp.get("primary_name", {}))
-
+    columns = {"handle": loser_handle, **_person_columns(lp), "gramps_id": loser_id}
     conn.execute(
-        "INSERT INTO person (handle, gramps_id, given_name, surname, gender, json_data) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (loser_handle, loser_id, given, surname,
-         lp.get("gender", 2), json.dumps(lp, ensure_ascii=False)),
+        f"INSERT INTO person ({', '.join(columns)}) "
+        f"VALUES ({', '.join('?' * len(columns))})",
+        tuple(columns.values()),
     )
     rebuild_person_references(conn, loser_handle, lp)
     return True, f"Restored: {loser_id} ({LocalPrivacy(conn).name(lp)})"

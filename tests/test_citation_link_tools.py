@@ -11,29 +11,11 @@ import json
 import sqlite3
 
 import pytest
+from gramps_schema import SCHEMA as _SCHEMA
 from mcp.types import TextContent
 
 from gramps_mcp._gramps_sqlite import GrampsSqliteDB
 from gramps_mcp.client import GrampsAPIError
-
-_SCHEMA = """
-CREATE TABLE event (
-    handle VARCHAR(50) PRIMARY KEY NOT NULL,
-    json_data TEXT, gramps_id TEXT,
-    description TEXT, place VARCHAR(50),
-    change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
-);
-CREATE TABLE citation (
-    handle VARCHAR(50) PRIMARY KEY NOT NULL,
-    json_data TEXT, gramps_id TEXT,
-    source_handle VARCHAR(50), page TEXT,
-    change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
-);
-CREATE TABLE metadata (
-    setting VARCHAR(50) PRIMARY KEY NOT NULL,
-    json_data TEXT, value BLOB
-);
-"""
 
 _EMPTY_DATE = {
     "_class": "Date", "calendar": 0, "modifier": 0, "quality": 0,

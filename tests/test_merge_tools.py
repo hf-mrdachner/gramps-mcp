@@ -29,6 +29,7 @@ import json
 import sqlite3
 
 import pytest
+from gramps_schema import SCHEMA as _SCHEMA
 
 from gramps_mcp.merge.detect import (
     DuplicateCandidate,
@@ -38,50 +39,12 @@ from gramps_mcp.merge.detect import (
     similarity_score,
 )
 from gramps_mcp.merge.event_details import events_match as _events_match
+from gramps_mcp.merge.names import primary_surname as _primary_surname
 from gramps_mcp.merge.operations import (
-    _primary_surname,
     load_backups,
     merge_persons,
     split_person,
 )
-
-# ---------------------------------------------------------------------------
-# Minimal schema (mirrors conftest_sqlite.py / production DB)
-# ---------------------------------------------------------------------------
-
-_SCHEMA = """
-CREATE TABLE person (
-    handle VARCHAR(50) PRIMARY KEY NOT NULL,
-    given_name TEXT, surname TEXT, json_data TEXT,
-    gramps_id TEXT, gender INTEGER,
-    death_ref_index INTEGER DEFAULT -1,
-    birth_ref_index INTEGER DEFAULT -1,
-    change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
-);
-CREATE TABLE family (
-    handle VARCHAR(50) PRIMARY KEY NOT NULL,
-    json_data TEXT, gramps_id TEXT,
-    father_handle VARCHAR(50), mother_handle VARCHAR(50),
-    change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
-);
-CREATE TABLE event (
-    handle VARCHAR(50) PRIMARY KEY NOT NULL,
-    json_data TEXT, gramps_id TEXT,
-    description TEXT, place VARCHAR(50),
-    change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
-);
-CREATE TABLE note (
-    handle VARCHAR(50) PRIMARY KEY NOT NULL,
-    json_data TEXT, gramps_id TEXT,
-    format INTEGER DEFAULT 0,
-    change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
-);
-CREATE TABLE reference (
-    obj_handle VARCHAR(50), obj_class TEXT,
-    ref_handle VARCHAR(50), ref_class TEXT
-);
-"""
-
 
 # ---------------------------------------------------------------------------
 # Test-data builders

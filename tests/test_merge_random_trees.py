@@ -12,6 +12,7 @@ import sqlite3
 from typing import Dict, Iterator, List, Set, Tuple
 
 import pytest
+from gramps_schema import column_mismatches
 
 from gramps_mcp.merge.operations import merge_persons, split_person
 
@@ -252,6 +253,7 @@ def test_merge_and_split(seed, tmp_path):
     changes = merge_persons(conn, "h_w", "h_l", dry_run=False, backup_file=backup)
     assert changes == preview
     after = _read(conn)
+    assert column_mismatches(conn, "person") == []
 
     assert after["person"]["h_x"] == before["person"]["h_x"]
     assert after["note"] == before["note"]
@@ -267,6 +269,7 @@ def test_merge_and_split(seed, tmp_path):
     split_person(conn, "H_W", backup)
 
     restored = _read(conn)
+    assert column_mismatches(conn, "person") == []
     assert restored["person"]["h_l"] == before["person"]["h_l"]
     assert restored["person"]["h_w"] == after["person"]["h_w"]
     deleted = {h: row for h, row in event_rows.items() if h not in merged_rows}

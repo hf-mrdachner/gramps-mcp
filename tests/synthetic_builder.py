@@ -97,6 +97,8 @@ class TreeBuilder:
 
     def _insert(self, table, **columns):
         """Insert one row, serialising the json_data column."""
+        data = columns["json_data"]
+        columns.update(change=data["change"], private=int(data["private"]))
         columns["json_data"] = json.dumps(columns["json_data"], ensure_ascii=False)
         names = ",".join(columns)
         marks = ",".join("?" * len(columns))
@@ -154,7 +156,15 @@ class TreeBuilder:
             note_list=[],
         )
         self._insert(
-            "place", handle=handle, gramps_id=gramps_id, title=title, json_data=data
+            "place",
+            handle=handle,
+            gramps_id=gramps_id,
+            title=title,
+            long="",
+            lat="",
+            code="",
+            enclosed_by=parent or "",
+            json_data=data,
         )
         return handle
 
@@ -263,7 +273,9 @@ class TreeBuilder:
             text={"_class": "StyledText", "string": text, "tags": []},
             type=_typed("NoteType", type_code, custom_type),
         )
-        self._insert("note", handle=handle, gramps_id=gramps_id, json_data=data)
+        self._insert(
+            "note", handle=handle, gramps_id=gramps_id, format=0, json_data=data
+        )
         return handle
 
     def media(self, path, mime):
@@ -403,7 +415,6 @@ class TreeBuilder:
             gender=data["gender"],
             birth_ref_index=data["birth_ref_index"],
             death_ref_index=data["death_ref_index"],
-            private=int(data["private"]),
             json_data=data,
         )
         for ref in data["event_ref_list"]:

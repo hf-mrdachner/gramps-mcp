@@ -19,6 +19,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from gramps_schema import SCHEMA as _SCHEMA
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
@@ -27,28 +28,6 @@ from repair_missing_fields import (  # noqa: E402
     repair_event_secondary_columns,
     repair_family_secondary_columns,
 )
-
-_SCHEMA = """
-CREATE TABLE family (
-    handle VARCHAR(50) PRIMARY KEY NOT NULL,
-    json_data TEXT, gramps_id TEXT,
-    father_handle VARCHAR(50), mother_handle VARCHAR(50),
-    change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
-);
-CREATE TABLE event (
-    handle VARCHAR(50) PRIMARY KEY NOT NULL,
-    json_data TEXT, gramps_id TEXT,
-    description TEXT, place VARCHAR(50),
-    change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
-);
-CREATE TABLE citation (
-    handle VARCHAR(50) PRIMARY KEY NOT NULL,
-    json_data TEXT, gramps_id TEXT,
-    page TEXT, confidence INTEGER DEFAULT 2,
-    source_handle VARCHAR(50),
-    change INTEGER DEFAULT 0, private INTEGER DEFAULT 0
-);
-"""
 
 
 @pytest.fixture()
