@@ -279,7 +279,8 @@ def save_dna_note(
                 refs, old_handle
             )
             other_record = conn.execute(
-                "SELECT 1 FROM reference WHERE ref_handle=? AND obj_handle<>?",
+                "SELECT 1 FROM reference WHERE ref_handle=? AND ref_class='Note' "
+                "AND NOT (obj_handle=? AND obj_class='Person')",
                 (old_handle, owner),
             ).fetchone()
             if not used_elsewhere and other_record is None:

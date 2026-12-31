@@ -211,7 +211,7 @@ def plan_citation_records(
     lines: List[str] = []
     for table in _CITING:
         for handle, obj in records_mentioning(conn, table, old):
-            if handle in (old, new):
+            if table == "citation" and handle in (old, new):
                 continue
             if replace_nested_handle(obj, "citation_list", old, new):
                 merge.update(table, handle, obj)

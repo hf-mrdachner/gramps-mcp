@@ -129,7 +129,7 @@ class TestFindReferences:
                 "child_ref_list": [],
             },
         )
-        refs = _find_references(conn, "h_john")
+        refs = _find_references(conn, "person", "h_john")
         assert any(
             obj_type == "family" and obj_handle == "h_fam"
             for obj_type, obj_handle, _ in refs
@@ -150,14 +150,14 @@ class TestFindReferences:
                 "event_ref_list": [{"_class": "EventRef", "ref": "h_ev"}],
             },
         )
-        refs = _find_references(conn, "h_john")
+        refs = _find_references(conn, "person", "h_john")
         assert not any(h == "h_john" for _, h, _ in refs)
 
     def test_no_references_returns_empty(self):
         from gramps_mcp.tools.delete import _find_references
 
         conn = _make_conn()
-        assert _find_references(conn, "handle_nobody_knows") == []
+        assert _find_references(conn, "person", "handle_nobody_knows") == []
 
 
 # ---------------------------------------------------------------------------
@@ -174,7 +174,7 @@ class TestRemoveHandleFromJson:
             "father_handle": "h_john",
             "mother_handle": "h_jane",
         }
-        updated, affected = _remove_handle_from_json(data, "h_john")
+        updated, affected = _remove_handle_from_json(data, "person", "h_john")
         assert updated["father_handle"] is None
         assert updated["mother_handle"] == "h_jane"
         assert "father_handle" in affected
@@ -189,7 +189,7 @@ class TestRemoveHandleFromJson:
                 {"_class": "EventRef", "ref": "h_ev2"},
             ],
         }
-        updated, affected = _remove_handle_from_json(data, "h_ev1")
+        updated, affected = _remove_handle_from_json(data, "event", "h_ev1")
         assert len(updated["event_ref_list"]) == 1
         assert updated["event_ref_list"][0]["ref"] == "h_ev2"
         assert "event_ref_list" in affected
@@ -198,7 +198,7 @@ class TestRemoveHandleFromJson:
         from gramps_mcp.tools.delete import _remove_handle_from_json
 
         data = {"note_list": ["h_note1", "h_note2"]}
-        updated, affected = _remove_handle_from_json(data, "h_note1")
+        updated, affected = _remove_handle_from_json(data, "note", "h_note1")
         assert updated["note_list"] == ["h_note2"]
         assert "note_list" in affected
 
@@ -206,7 +206,7 @@ class TestRemoveHandleFromJson:
         from gramps_mcp.tools.delete import _remove_handle_from_json
 
         data = {"father_handle": "someone_else", "note_list": ["h_other"]}
-        updated, affected = _remove_handle_from_json(data, "h_john")
+        updated, affected = _remove_handle_from_json(data, "person", "h_john")
         assert affected == []
         assert updated == data
 
@@ -218,7 +218,7 @@ class TestRemoveHandleFromJson:
             "family_list": ["h_fam1", "h_fam2"],
             "parent_family_list": ["h_fam_parent"],
         }
-        updated, affected = _remove_handle_from_json(data, "h_fam1")
+        updated, affected = _remove_handle_from_json(data, "family", "h_fam1")
         assert updated["family_list"] == ["h_fam2"]
         assert "family_list" in affected
         assert updated["parent_family_list"] == ["h_fam_parent"]

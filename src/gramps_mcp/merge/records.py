@@ -27,6 +27,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
+from .._gramps_references import delete_all_references
 from .._gramps_rows import update_row
 from .locking import write_lock
 
@@ -259,7 +260,4 @@ def _write(
     conn.execute(f"DELETE FROM {table} WHERE handle=?", (loser_handle,))
     # Reason: rows of others that still point to the loser are outdated, because
     # everything whose JSON refers to it has been rewritten.
-    conn.execute(
-        "DELETE FROM reference WHERE obj_handle=? OR ref_handle=?",
-        (loser_handle, loser_handle),
-    )
+    delete_all_references(conn, table, loser_handle)

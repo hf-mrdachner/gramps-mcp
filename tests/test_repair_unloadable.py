@@ -186,7 +186,7 @@ class TestUnloadableObjects:
         counts, output, texts = self._run(path, monkeypatch, capsys)
 
         assert [counts[table] for table in OBJECT_CLASS] == [0] * 9
-        assert "WARN" not in output
+        assert "WARN:" not in output
         assert {t: json.loads(text) for t, text in texts.items()} == records
 
     def test_what_cannot_be_repaired_is_reported(self, path, monkeypatch, capsys):

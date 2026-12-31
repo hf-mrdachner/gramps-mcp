@@ -276,9 +276,9 @@ def _commit_merge(
     """
     # Reason: rows of others are moved first, because each write below replaces
     # the rows of its object by those its JSON justifies.
-    delete_references(conn, loser_handle)
+    delete_references(conn, "person", loser_handle)
     conn.execute(
-        "UPDATE reference SET ref_handle=? WHERE ref_handle=?",
+        "UPDATE reference SET ref_handle=? WHERE ref_handle=? AND ref_class='Person'",
         (winner_handle, loser_handle),
     )
     conn.execute("""

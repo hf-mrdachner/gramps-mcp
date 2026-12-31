@@ -178,6 +178,7 @@ class TestValues:
     def test_default_roles(self, db):
         refs = [{"ref": "e1"}, "e2"]
         family = _put(db, "family", event_ref_list=refs)["event_ref_list"]
+        db.delete("family", "h1")
         person = _put(db, "person", event_ref_list=refs)["event_ref_list"]
 
         assert [ref["role"]["value"] for ref in family] == [8, 8]

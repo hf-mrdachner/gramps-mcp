@@ -162,6 +162,7 @@ class TestStoredValuesStay:
 
     def test_defaults_of_new_objects(self, db):
         assert _put(db, "family")["type"] == _custom("FamilyRelType", 3)
+        db.delete("family", "h1")
         url = _put(db, "person", urls=[{"path": "x"}])["urls"][0]
         assert url["type"] == _custom("UrlType", -1)
 
