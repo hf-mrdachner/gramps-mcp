@@ -152,9 +152,10 @@ class TestBackupCannotBeWritten:
         _write_earlier(backup)
         content = backup.read_bytes()
         # Reason: a lone surrogate is valid in JSON but cannot be encoded as
-        # UTF-8, so writing the record fails after the earlier ones.
+        # UTF-8, so writing the record fails after the earlier ones. The type of an
+        # equal name is not merged, so the winner itself can be written.
         loser = _person("h_l", "I_L", "Hans", "Mueller", 1, [])
-        loser["primary_name"]["nick"] = "\ud800"
+        loser["primary_name"]["type"]["string"] = "\ud800"
         db.execute(
             "UPDATE person SET json_data=? WHERE handle='h_l'", (json.dumps(loser),)
         )

@@ -717,7 +717,7 @@ TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
     "merge_persons": {
         "description": (
             "Merge a duplicate person (loser) into another (winner). "
-            "Combines events, citations, notes and family links. "
+            "Combines names, events, citations, notes and family links. "
             "Duplicate events (same type, date, place) are combined, or both kept "
             "if they contradict each other. "
             "Set dry_run=False to apply; a backup is saved for undo. "
