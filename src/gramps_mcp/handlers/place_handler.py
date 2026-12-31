@@ -21,12 +21,18 @@ Provides clean, direct formatting of place data from handles.
 """
 
 import logging
+from typing import Any
 
+from .._gramps_schema import NUMBER_NAMES
 from ..client import GrampsAPIError
 from ..models.api_calls import ApiCalls
+from .date_handler import format_date
 from .url_utils import url_description
 
 logger = logging.getLogger(__name__)
+
+_GREGORIAN = 0
+_CALENDARS = {number: name.title() for name, number in NUMBER_NAMES["calendar"].items()}
 
 
 async def format_place(client, tree_id: str, handle: str, inline: bool = False) -> str:
@@ -68,6 +74,10 @@ async def format_place(client, tree_id: str, handle: str, inline: bool = False) 
         title = place_hierarchy if place_hierarchy else ""
         first_line = f"{place_type}: {title} - {gramps_id} - [{handle}]"
         result = first_line
+
+        alternate_names = alternate_names_line(place_data)
+        if alternate_names:
+            result += f"\n{alternate_names}"
 
         # Second line: url path - url desc (if URLs present)
         for url in urls:
@@ -145,6 +155,66 @@ async def _build_place_hierarchy(client, tree_id: str, place_data: dict) -> str:
         placeref_list = parent_data.get("placeref_list", [])
 
     return ", ".join(place_names) if place_names else ""
+
+
+def _name_date(date: Any) -> str:
+    """
+    Return the date of a place name, with its calendar unless it is Gregorian.
+
+    Args:
+        date (Any): Date from either backend; it may be missing or damaged.
+
+    Returns:
+        str: Text for the user, or an empty string without a readable date.
+    """
+    if not isinstance(date, dict):
+        return ""
+
+    def number(value: Any) -> int:
+        """Return a number of the date, 0 if it is null or damaged."""
+        return value if isinstance(value, int) else 0
+
+    values = date.get("dateval")
+    # Reason: the local backends call the text of a date "string".
+    texts = [date.get("text"), date.get("string")]
+    shown = format_date(
+        {
+            "text": next((t for t in texts if t and isinstance(t, str)), ""),
+            "dateval": [number(v) for v in values] if isinstance(values, list) else [],
+            "modifier": number(date.get("modifier")),
+            "quality": number(date.get("quality")),
+        }
+    )
+    if shown == "date unknown":
+        return ""
+    calendar = number(date.get("calendar"))
+    if calendar == _GREGORIAN:
+        return shown
+    # Reason: whoever types the names again must not change the calendar.
+    return f"{shown} [{_CALENDARS.get(calendar, 'unknown calendar')}]"
+
+
+def alternate_names_line(place_data: dict) -> str:
+    """
+    Return the alternate names of a place with their languages and dates.
+
+    Args:
+        place_data (dict): Place object as returned by a backend client.
+
+    Returns:
+        str: One line, or an empty string if there are none.
+    """
+    names = []
+    for entry in place_data.get("alt_names") or []:
+        # Reason: earlier versions of the MCP tools stored plain strings.
+        name = entry if isinstance(entry, dict) else {"value": entry}
+        if not name.get("value"):
+            continue
+        details = [name.get("lang"), _name_date(name.get("date"))]
+        details = [str(detail) for detail in details if detail]
+        suffix = f" ({', '.join(details)})" if details else ""
+        names.append(f"{name['value']}{suffix}")
+    return f"Alternate names: {'; '.join(names)}" if names else ""
 
 
 def _place_name(place_data: dict) -> str:

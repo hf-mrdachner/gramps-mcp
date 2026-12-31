@@ -71,10 +71,12 @@ class PlaceSaveParams(BaseModel):
     alt_names: Optional[List[Union[str, dict]]] = Field(
         None,
         description=(
-            "Alternative names; replaces the existing list. Each entry is a plain "
+            "Alternative names; replaces the existing list, which get_place shows, "
+            "so repeat the names to keep. Each entry is a plain "
             "string or a place name object with 'value' and optional 'lang' and "
             "'date'. 'date' is an object with dateval array [day, month, year, "
-            "False], quality and modifier, as on an event date"
+            "False], quality and modifier, as on an event date, and the number of "
+            "the calendar unless it is Gregorian (1 is Julian)"
         ),
     )
     lat: Optional[str] = Field(None, description="Latitude coordinate")

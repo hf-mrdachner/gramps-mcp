@@ -26,6 +26,23 @@ from typing import Dict
 from ._gramps_parsers import _find_date, _tag, _text
 
 
+def _parse_place_name(el) -> Dict:
+    """
+    Convert a ``<pname>`` element to a dict.
+
+    Args:
+        el: ``<pname>`` XML element.
+
+    Returns:
+        Dict with keys: ``value``, ``lang``, ``date``.
+    """
+    return {
+        "value": el.get("value", ""),
+        "lang": el.get("lang", ""),
+        "date": _find_date(el),
+    }
+
+
 def _parse_place(el) -> Dict:
     """
     Convert a ``<placeobj>`` element to a Web API-compatible dict.
@@ -35,17 +52,18 @@ def _parse_place(el) -> Dict:
 
     Returns:
         Dict with keys: ``handle``, ``gramps_id``, ``change``, ``title``,
-        ``name`` (with ``value``), ``place_type``, ``placeref_list``, ``urls``.
+        ``name`` (with ``value``, ``lang`` and ``date``), ``alt_names``,
+        ``place_type``, ``placeref_list``, ``urls``.
     """
     handle = el.get("handle", "")
     gramps_id = el.get("id", "")
 
     ptitle_el = next((c for c in el if _tag(c) == "ptitle"), None)
-    pname_el = next((c for c in el if _tag(c) == "pname"), None)
+    # Reason: Gramps writes the name first, then the alternate names.
+    names = [_parse_place_name(c) for c in el if _tag(c) == "pname"]
+    name = names[0] if names else {"value": "", "lang": "", "date": {}}
 
     title = ptitle_el.text.strip() if ptitle_el is not None and ptitle_el.text else ""
-    pname_value = pname_el.get("value", "") if pname_el is not None else ""
-    display_name = pname_value or title
 
     placeref_list = [
         {"ref": c.get("hlink", "")} for c in el if _tag(c) == "placeref"
@@ -56,7 +74,8 @@ def _parse_place(el) -> Dict:
         "handle": handle,
         "change": int(el.get("change", "0") or "0"),
         "title": title,
-        "name": {"value": display_name},
+        "name": {**name, "value": name["value"] or title},
+        "alt_names": names[1:],
         "place_type": el.get("type", ""),
         "placeref_list": placeref_list,
         "urls": [

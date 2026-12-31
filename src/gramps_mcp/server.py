@@ -539,10 +539,15 @@ TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
     },
     "merge_places": {
         "description": (
-            "Merge a duplicate place (loser) into a canonical place (winner) by "
-            "redirecting all events from loser to winner. "
+            "Merge a duplicate place (loser) into a canonical place (winner). "
+            "Events, enclosed places, LDS ordinances and note links that refer to the "
+            "loser follow to the winner. The loser's names become alternate names. The "
+            "winner takes over citations, notes, media, URLs, alternate locations, tags "
+            "and empty fields; different values of the loser are dropped and listed. "
+            "The places that enclose the loser are never taken over, only listed. "
+            "A winner that lies in the loser is refused. "
             "dry_run=True (default) shows planned changes without writing. "
-            "Set dry_run=False to apply. Winner place keeps its data; loser is deleted."
+            "SQLite backend only."
         ),
         "schema": MergePlacesParams,
         "handler": merge_places_tool,
