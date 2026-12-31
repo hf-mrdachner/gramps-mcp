@@ -28,7 +28,15 @@ from typing import Dict, List
 from mcp.types import TextContent
 
 from ..client import GrampsAPIError, get_client
-from ..dna import DnaMatch, DnaSegment, parse_dna_note, write_dna_match
+from ..dna import (
+    DnaMatch,
+    DnaSegment,
+    is_dna_note,
+    parse_dna_note,
+    save_dna_note,
+    update_note_text,
+    write_dna_match,
+)
 from ..models.parameters.dna_params import (
     AddDnaMatchParams,
     GetDnaMatchesParams,
@@ -58,6 +66,34 @@ def _get_sqlite_conn(client):
             "Set GRAMPS_DB_PATH to a Gramps sqlite.db file or directory."
         )
     return client._db._conn
+
+
+def _load_dna_notes(conn, refs: List[Dict]) -> List[Dict]:
+    """
+    Load the DNA notes of person references, in the order they are attached.
+
+    Ordinary notes, missing notes and notes that cannot be read are left out.
+
+    Args:
+        conn: SQLite connection.
+        refs (list[dict]): PersonRef dicts.
+
+    Returns:
+        list[dict]: Note JSON of each DNA note, without duplicates.
+    """
+    notes = []
+    for handle in dict.fromkeys(h for r in refs for h in r.get("note_list") or []):
+        row = conn.execute(
+            "SELECT json_data FROM note WHERE handle=?", (handle,)
+        ).fetchone()
+        try:
+            note = json.loads(row["json_data"]) if row else None
+            if note and is_dna_note(note["text"]["string"]):
+                notes.append({**note, "handle": handle})
+        except (ValueError, TypeError, KeyError, AttributeError):
+            # Reason: a note that cannot be read is not DNA data we may replace.
+            continue
+    return notes
 
 
 async def add_dna_match_tool(arguments: Dict) -> List[TextContent]:
@@ -161,7 +197,8 @@ async def get_dna_matches_tool(arguments: Dict) -> List[TextContent]:
     Return all DNA matches recorded for a person.
 
     Reads PersonRef entries with rel='DNA', loads and parses their
-    associated notes, and returns a JSON array of match summaries.
+    associated notes, and returns a JSON array of match summaries.  A match
+    with several DNA notes has one entry per note; the values are not added up.
 
     Only available with the SQLite backend.
 
@@ -200,7 +237,6 @@ async def get_dna_matches_tool(arguments: Dict) -> List[TextContent]:
         results = []
         for ref in dna_refs:
             match_handle = ref["ref"]
-            note_handles = ref.get("note_list", [])
 
             match_person_row = conn.execute(
                 "SELECT json_data, gramps_id FROM person WHERE handle=?",
@@ -214,39 +250,31 @@ async def get_dna_matches_tool(arguments: Dict) -> List[TextContent]:
                 mp = json.loads(match_person_row["json_data"])
                 match_name = LocalPrivacy(conn).name(mp)
 
-            dna_match = DnaMatch(match_handle=match_handle)
-            if note_handles:
-                note_row = conn.execute(
-                    "SELECT json_data FROM note WHERE handle=?", (note_handles[0],)
-                ).fetchone()
-                if note_row:
-                    note_json = json.loads(note_row["json_data"])
-                    note_text = note_json.get("text", {}).get("string", "")
-                    dna_match = parse_dna_note(note_text)
-                    dna_match.match_handle = match_handle
-                    dna_match.note_handle = note_handles[0]
-
-            results.append(
-                {
-                    "match_person_id": match_gramps_id,
-                    "match_name": match_name,
-                    "shared_cm": dna_match.shared_cm,
-                    "largest_segment": dna_match.largest_segment,
-                    "relationship": dna_match.relationship,
-                    "side": dna_match.side,
-                    "source": dna_match.source,
-                    "segments": [
-                        {
-                            "chromosome": s.chromosome,
-                            "start": s.start,
-                            "end": s.end,
-                            "cm": s.cm,
-                            "snps": s.snps,
-                        }
-                        for s in dna_match.segments
-                    ],
-                }
-            )
+            # Reason: a match without DNA note is still listed, with empty data.
+            for note in _load_dna_notes(conn, [ref]) or [None]:
+                dna_match = parse_dna_note(note["text"]["string"] if note else "")
+                results.append(
+                    {
+                        "match_person_id": match_gramps_id,
+                        "match_name": match_name,
+                        "note_id": note.get("gramps_id") if note else None,
+                        "shared_cm": dna_match.shared_cm,
+                        "largest_segment": dna_match.largest_segment,
+                        "relationship": dna_match.relationship,
+                        "side": dna_match.side,
+                        "source": dna_match.source,
+                        "segments": [
+                            {
+                                "chromosome": s.chromosome,
+                                "start": s.start,
+                                "end": s.end,
+                                "cm": s.cm,
+                                "snps": s.snps,
+                            }
+                            for s in dna_match.segments
+                        ],
+                    }
+                )
 
         return [TextContent(type="text", text=json.dumps(results, indent=2))]
 
@@ -258,10 +286,11 @@ async def update_dna_match_tool(arguments: Dict) -> List[TextContent]:
     """
     Update fields on an existing DNA match.
 
-    Loads the current note, parses it, applies the supplied field
-    overrides, deletes the old note, and writes a fresh one.  Supplied
-    segment data replaces all existing segments; omitting segments leaves
-    them unchanged.
+    Applies the supplied fields to the first DNA note of the match, the one
+    get_dna_matches lists first.  Supplied segment data replaces all segments
+    of that note; omitting segments leaves them unchanged.  Further DNA notes
+    and ordinary notes are kept, and the answer names further DNA notes.  A
+    note that is also used elsewhere is not changed; the match gets a new one.
 
     Only available with the SQLite backend.
 
@@ -294,7 +323,6 @@ async def update_dna_match_tool(arguments: Dict) -> List[TextContent]:
                 text=f"Error: Match person not found: {params.match_person_id}",
             )]
 
-        taker_handle = taker_row["handle"]
         match_handle = match_row["handle"]
 
         person = json.loads(taker_row["json_data"])
@@ -309,19 +337,10 @@ async def update_dna_match_tool(arguments: Dict) -> List[TextContent]:
                 f"{params.match_person_id}."
             )
 
-        ref = dna_refs[0]
-        old_note_handles = ref.get("note_list", [])
-
-        existing_match = DnaMatch(match_handle=match_handle)
-        if old_note_handles:
-            note_row = conn.execute(
-                "SELECT json_data FROM note WHERE handle=?", (old_note_handles[0],)
-            ).fetchone()
-            if note_row:
-                note_json = json.loads(note_row["json_data"])
-                note_text = note_json.get("text", {}).get("string", "")
-                existing_match = parse_dna_note(note_text)
-                existing_match.match_handle = match_handle
+        notes = _load_dna_notes(conn, dna_refs)
+        note = notes[0] if notes else None
+        old_text = note["text"]["string"] if note else ""
+        existing_match = parse_dna_note(old_text)
 
         if params.shared_cm is not None:
             existing_match.shared_cm = params.shared_cm
@@ -345,36 +364,36 @@ async def update_dna_match_tool(arguments: Dict) -> List[TextContent]:
                 for s in params.segments
             ]
 
-        # Reason: write_dna_match manages its own transaction; we delete
-        # separately so we don't nest incompatible transaction contexts.
-        for old_h in old_note_handles:
-            conn.execute("DELETE FROM note WHERE handle=?", (old_h,))
-            conn.execute("DELETE FROM reference WHERE ref_handle=?", (old_h,))
-        conn.commit()
-
-        new_note_handle = write_dna_match(
-            conn, taker_handle, match_handle, existing_match
-        )
-
-        # Update the PersonRef note_list in the person JSON to point at the new note.
-        for r in person.get("person_ref_list", []):
-            if r.get("rel") == "DNA" and r.get("ref") == match_handle:
-                r["note_list"] = [new_note_handle]
-        conn.execute(
-            "UPDATE person SET json_data=? WHERE handle=?",
-            (json.dumps(person), taker_handle),
-        )
-        conn.commit()
-
-        return [
-            TextContent(
-                type="text",
-                text=(
-                    f"DNA match updated: {params.person_id} <-> "
-                    f"{params.match_person_id}. New note: {new_note_handle}"
-                ),
+        if note:
+            new_text = update_note_text(
+                old_text, existing_match, params.segments is not None
             )
-        ]
+        else:
+            new_text = update_note_text("", existing_match, True).strip()
+            if not new_text:
+                raise GrampsAPIError("The match has no DNA note and no data was given.")
+
+        note_handle = save_dna_note(conn, person, dna_refs, note, new_text)
+        note_id = conn.execute(
+            "SELECT gramps_id FROM note WHERE handle=?", (note_handle,)
+        ).fetchone()["gramps_id"]
+
+        text = (
+            f"DNA match updated: {params.person_id} <-> "
+            f"{params.match_person_id}. Note: {note_id} ({note_handle})."
+        )
+        if note and note_handle != note["handle"]:
+            text += (
+                f" The previous note {note.get('gramps_id')} is also used elsewhere, "
+                "so it was left unchanged and replaced by a new note here."
+            )
+        if len(notes) > 1:
+            others = ", ".join(str(n.get("gramps_id")) for n in notes[1:])
+            text += (
+                f" This match has {len(notes) - 1} more DNA note(s), "
+                f"left unchanged: {others}."
+            )
+        return [TextContent(type="text", text=text)]
 
     except GrampsAPIError as e:
         return [TextContent(type="text", text=f"Error: {e}")]

@@ -767,7 +767,8 @@ TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
         "description": (
             "List all DNA matches recorded for a person. "
             "Returns shared cM, relationship, side, source, and "
-            "chromosome-level segments. SQLite backend only."
+            "chromosome-level segments. A match with several DNA notes has one "
+            "entry per note (note_id): do not add them up. SQLite backend only."
         ),
         "schema": GetDnaMatchesParams,
         "handler": get_dna_matches_tool,
@@ -775,7 +776,8 @@ TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
     "update_dna_match": {
         "description": (
             "Update an existing DNA match. "
-            "Merges provided fields into the existing match and replaces the note. "
+            "Merges provided fields into the first DNA note of the match; other "
+            "notes are kept, and further DNA notes are named in the answer. "
             "Use to add or replace chromosome-level segments on a summary-only match. "
             "SQLite backend only."
         ),

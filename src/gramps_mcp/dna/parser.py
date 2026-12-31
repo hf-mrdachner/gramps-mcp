@@ -28,12 +28,17 @@ Legacy format (positional, still supported for existing notes)::
     # AncestryDNA | 45.2 cM | Largest: 32.1 cM | 3rd Cousin | Side: maternal
 
 The header line is optional.  Segment data is tab-separated and may appear
-without a preceding header line.
+without a preceding header line.  Any other line is free text.
 """
 
 from typing import List, Optional
 
 from .models import DnaMatch, DnaSegment
+
+# Reason: rows of ordinary tables, such as years, must not pass for segments.
+# Real shared segments are millions of base pairs long.
+_MIN_SEGMENT_LENGTH = 100_000
+_CHROMOSOMES = {str(n) for n in range(1, 24)} | {"X", "Y"}
 
 
 def _parse_header(line: str) -> dict:
@@ -47,7 +52,8 @@ def _parse_header(line: str) -> dict:
 
     Returns:
         dict: Keys from {"source", "shared_cm", "largest_segment",
-              "relationship", "side"}, present only when the field was found.
+              "relationship", "side"}, present only when the field was found,
+              and "unknown", the list of fields that could not be interpreted.
     """
     result: dict = {}
     # Strip leading '#' and surrounding whitespace before splitting.
@@ -58,6 +64,7 @@ def _parse_header(line: str) -> dict:
     fields = [f.strip() for f in raw.split("|")]
 
     unmatched = []
+    unknown = []
     for field in fields:
         if field.startswith("Src: "):
             result["source"] = field[len("Src: "):].strip()
@@ -68,7 +75,7 @@ def _parse_header(line: str) -> dict:
             try:
                 result["largest_segment"] = float(value_str)
             except ValueError:
-                continue
+                unknown.append(field)
         elif field.startswith("Side: "):
             result["side"] = field[len("Side: "):].strip()
         elif field.endswith(" cM") and "cM" not in field[:-3]:
@@ -76,7 +83,7 @@ def _parse_header(line: str) -> dict:
             try:
                 result["shared_cm"] = float(field.removesuffix(" cM").strip())
             except ValueError:
-                continue
+                unknown.append(field)
         else:
             unmatched.append(field)
 
@@ -89,43 +96,113 @@ def _parse_header(line: str) -> dict:
                 result["source"] = item
             elif "relationship" not in result:
                 result["relationship"] = item
+            else:
+                unknown.append(item)
+    else:
+        unknown.extend(unmatched)
 
+    if unknown:
+        result["unknown"] = unknown
     return result
+
+
+def find_dna_header(lines: List[str]) -> Optional[int]:
+    """Find the header line that holds DNA data.
+
+    A '#' line counts only with a cM value or a labeled field, because ordinary
+    notes can start with a heading such as "# Research log".
+
+    Args:
+        lines (list[str]): Lines of a note.
+
+    Returns:
+        Optional[int]: Index of the first DNA header line, or None.
+    """
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped.startswith("#"):
+            continue
+        header = _parse_header(stripped)
+        if "shared_cm" in header or "largest_segment" in header:
+            return index
+        fields = [f.strip() for f in stripped.lstrip("#").split("|")]
+        if any(f.startswith(("Src: ", "Rel: ", "Side: ")) for f in fields):
+            return index
+    return None
+
+
+def is_column_header(line: str) -> bool:
+    """Tell whether a line is the column-header row of the segment table.
+
+    Args:
+        line (str): One line of a note.
+
+    Returns:
+        bool: True for the tab-separated row starting with "Chromosome".
+    """
+    return line.strip().startswith("Chromosome\t")
+
+
+def is_dna_note(text: str) -> bool:
+    """Tell whether a note holds DNA match data.
+
+    Args:
+        text (str): Raw note text.
+
+    Returns:
+        bool: True with a DNA header line or at least one plausible segment.
+    """
+    lines = text.split("\n")
+    if find_dna_header(lines) is not None:
+        return True
+    segments = _parse_segments(lines)
+    if any(is_column_header(line) for line in lines):
+        return bool(segments)
+    return any(
+        s.chromosome in _CHROMOSOMES and s.end - s.start >= _MIN_SEGMENT_LENGTH
+        for s in segments
+    )
+
+
+def parse_segment(line: str) -> Optional[DnaSegment]:
+    """Parse one tab-separated segment line.
+
+    Args:
+        line (str): One line of a note.
+
+    Returns:
+        Optional[DnaSegment]: The segment, or None if the line is not one.
+    """
+    parts = line.strip().split("\t")
+    if len(parts) < 4:
+        return None
+    try:
+        snps: Optional[int] = None
+        if len(parts) >= 5 and parts[4].strip():
+            snps = int(parts[4].strip())
+        return DnaSegment(
+            chromosome=parts[0],
+            start=int(parts[1]),
+            end=int(parts[2]),
+            cm=float(parts[3]),
+            snps=snps,
+        )
+    except ValueError:
+        return None
 
 
 def _parse_segments(lines: List[str]) -> List[DnaSegment]:
     """Parse tab-separated segment lines into DnaSegment objects.
 
     Args:
-        lines (list[str]): Lines that follow the optional column-header row.
-            The column-header row (starting with "Chromosome") is skipped
-            automatically.
+        lines (list[str]): Lines of a note. Lines that are not segments, such
+            as the column-header row, are skipped.
 
     Returns:
         list[DnaSegment]: Parsed segments; empty list when no valid lines exist.
     """
-    segments: List[DnaSegment] = []
-    for line in lines:
-        line = line.strip()
-        if not line or line.startswith("Chromosome"):
-            continue
-        parts = line.split("\t")
-        if len(parts) < 4:
-            continue
-        try:
-            chromosome = parts[0]
-            start = int(parts[1])
-            end = int(parts[2])
-            cm = float(parts[3])
-            snps: Optional[int] = None
-            if len(parts) >= 5 and parts[4].strip():
-                snps = int(parts[4].strip())
-        except ValueError:
-            continue
-        segments.append(
-            DnaSegment(chromosome=chromosome, start=start, end=end, cm=cm, snps=snps)
-        )
-    return segments
+    parsed = (parse_segment(line) for line in lines)
+    return [segment for segment in parsed if segment is not None]
 
 
 def parse_dna_note(text: str) -> DnaMatch:
@@ -144,16 +221,17 @@ def parse_dna_note(text: str) -> DnaMatch:
     if not text or not text.strip():
         return DnaMatch(match_handle="", shared_cm=0.0)
 
-    lines = text.splitlines()
+    lines = text.split("\n")
+    header_index = find_dna_header(lines)
     header_fields: dict = {}
     segment_lines: List[str] = []
 
-    for line in lines:
+    for index, line in enumerate(lines):
         stripped = line.strip()
-        if stripped.startswith("#"):
-            header_fields = _parse_header(stripped)
-        else:
+        if not stripped.startswith("#"):
             segment_lines.append(line)
+        elif header_index is None or index == header_index:
+            header_fields = _parse_header(stripped)
 
     shared_cm = header_fields.get("shared_cm", 0.0)
     segments = _parse_segments(segment_lines)

@@ -74,8 +74,8 @@ No more manual data entry, no context switching between apps, no generic genealo
 
 #### DNA Match Tools (SQLite backend only)
 - **add_dna_match** — Record a DNA match between two persons (shared cM, relationship, segments)
-- **get_dna_matches** — List all DNA matches for a person with parsed chromosome segments
-- **update_dna_match** — Update an existing DNA match (add/replace segments or summary fields)
+- **get_dna_matches** — List all DNA matches for a person with parsed chromosome segments (one entry per DNA note)
+- **update_dna_match** — Update an existing DNA match (add/replace segments or summary fields); changes the first DNA note and keeps all other notes
 
 ## Installation
 

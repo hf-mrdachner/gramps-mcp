@@ -17,12 +17,15 @@
 """DNA match data models, parser, and writer for Gramps SQLite databases."""
 
 from .models import DnaMatch, DnaSegment
-from .parser import parse_dna_note
-from .writer import write_dna_match
+from .parser import is_dna_note, parse_dna_note
+from .writer import save_dna_note, update_note_text, write_dna_match
 
 __all__ = [
     "DnaSegment",
     "DnaMatch",
+    "is_dna_note",
     "parse_dna_note",
+    "save_dna_note",
+    "update_note_text",
     "write_dna_match",
 ]
