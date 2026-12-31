@@ -72,7 +72,7 @@ _LOCATION = _texts("street locality city county state country postal phone")
 # fmt: off
 SCHEMAS: Dict[str, Dict[str, Field]] = {
     "Person": {
-        "gender": Field("number", 2),
+        "gender": Field("gender", 2),
         "primary_name": Field("object", cls="Name"),
         "alternate_names": _objects("Name"),
         "birth_ref_index": Field("number", -1),
@@ -115,7 +115,7 @@ SCHEMAS: Dict[str, Dict[str, Field]] = {
     "Citation": {
         "date": _DATE,
         "page": _TEXT,
-        "confidence": Field("number", 2),
+        "confidence": Field("confidence", 2),
         "source_handle": _HANDLE,
         **_MEDIA, **_SRC_ATTRIBUTES, **_NOTES, **_TAGGED,
     },
@@ -168,7 +168,7 @@ SCHEMAS: Dict[str, Dict[str, Field]] = {
     "PersonRef": {"ref": _HANDLE, "rel": _TEXT, **_CITED, **_PRIVATE},
     "PlaceRef": {"ref": _HANDLE, "date": _DATE},
     "MediaRef": {
-        "ref": _HANDLE, "rect": Field("list"),
+        "ref": _HANDLE, "rect": Field("rect"),
         **_ATTRIBUTES, **_CITED, **_PRIVATE,
     },
     "RepoRef": {
@@ -198,10 +198,14 @@ SCHEMAS: Dict[str, Dict[str, Field]] = {
     "StyledTextTag": {
         "name": _type("StyledTextTagType"),
         "value": ANY,
-        "ranges": Field("list", []),
+        "ranges": Field("ranges", []),
     },
     "Date": {
-        **dict.fromkeys("calendar modifier quality sortval newyear".split(), NUMBER),
+        "calendar": Field("calendar", 0),
+        "modifier": Field("modifier", 0),
+        "quality": Field("quality", 0),
+        "sortval": NUMBER,
+        "newyear": Field("newyear", 0),
         "dateval": Field("dateval"),
         "text": _TEXT,
         "format": ANY,
@@ -215,17 +219,32 @@ OBJECT_CLASS: Dict[str, str] = {
     for cls in "Person Family Event Place Source Citation Note Media Repository".split()
 }
 
+
+# Numbers of the text tags whose value is a text: font, colors and link
+TEXT_TAGS = frozenset({3, 5, 6, 8})
+
+
 # Other names of a key -> key Gramps uses
-_REF_ALIASES = {"handle": "ref"}
+def _ref_aliases(target: str) -> Dict[str, str]:
+    """Return other names of the key ref, for the type of the object it points to."""
+    return dict.fromkeys(["handle", *(f"{t}_handle" for t in target.split())], "ref")
+
+
 KEY_ALIASES: Dict[str, Dict[str, str]] = {
     "Url": {"href": "path", "description": "desc"},
-    "RepoRef": {**_REF_ALIASES, "callno": "call_number", "type": "media_type"},
+    "RepoRef": {
+        **_ref_aliases("repository repo"),
+        "callno": "call_number",
+        "type": "media_type",
+    },
     "LdsOrd": {"family_handle": "famc"},
     "Date": {"string": "text"},
-    **dict.fromkeys(
-        "EventRef FamilyEventRef ChildRef PersonRef PlaceRef MediaRef".split(),
-        _REF_ALIASES,
-    ),
+    "EventRef": _ref_aliases("event"),
+    "FamilyEventRef": _ref_aliases("event"),
+    "ChildRef": _ref_aliases("child person"),
+    "PersonRef": _ref_aliases("person"),
+    "PlaceRef": _ref_aliases("place"),
+    "MediaRef": _ref_aliases("media"),
 }
 # Key that a plain string stands for
 TEXT_KEYS: Dict[str, str] = {
@@ -236,7 +255,34 @@ TEXT_KEYS: Dict[str, str] = {
     "Date": "text",
     **{cls: "ref" for cls, fields in SCHEMAS.items() if "ref" in fields},
 }
+# Kind of number -> names a caller may use, in lower case and without underscores
 NUMBER_NAMES: Dict[str, Dict[str, int]] = {
+    "gender": {"female": 0, "male": 1, "unknown": 2, "other": 3},
+    "confidence": {"very low": 0, "low": 1, "normal": 2, "high": 3, "very high": 4},
+    "calendar": {
+        "gregorian": 0,
+        "julian": 1,
+        "hebrew": 2,
+        "french republican": 3,
+        "persian": 4,
+        "islamic": 5,
+        "swedish": 6,
+    },
+    "modifier": {
+        "none": 0,
+        "regular": 0,
+        "before": 1,
+        "after": 2,
+        "about": 3,
+        "range": 4,
+        "span": 5,
+        "textonly": 6,
+        "text only": 6,
+        "from": 7,
+        "to": 8,
+    },
+    "quality": {"none": 0, "regular": 0, "estimated": 1, "calculated": 2},
+    "newyear": {"jan1": 0, "mar1": 1, "mar25": 2, "sep1": 3},
     "lds_type": {
         "baptism": 0,
         "endowment": 1,

@@ -189,7 +189,7 @@ class TestParameterAlignment:
         assert not unexpected_required, f"FamilySaveParams has unexpected required fields: {unexpected_required}"
         
         # Check that essential family linking fields are present
-        family_linking_fields = {'father_handle', 'mother_handle', 'child_handles', 'event_ref_list'}
+        family_linking_fields = {'father_handle', 'mother_handle', 'child_handles', 'event_ref_list', 'relationship'}
         for field_name in family_linking_fields:
             assert field_name in fields, f"Required family linking field '{field_name}' missing from FamilySaveParams"
         

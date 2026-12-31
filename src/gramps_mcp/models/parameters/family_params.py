@@ -26,9 +26,9 @@ API calls supported in this category:
 - GET_FAMILY_TIMELINE: Get the timeline for all the people in a specific family
 """
 
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 
 class FamilySaveParams(BaseModel):
@@ -50,6 +50,14 @@ class FamilySaveParams(BaseModel):
     mother_gramps_id: Optional[str] = Field(
         None,
         description="Mother's Gramps ID (e.g. 'I0002'). Alternative to mother_handle.",
+    )
+    relationship: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("relationship", "type"),
+        description=(
+            "Relationship of the parents: 'Married', 'Unmarried', 'Civil Union', "
+            "'Unknown' or any own text. A new family without it is 'Unknown'"
+        ),
     )
     child_handles: Optional[List[str]] = Field(
         None, description="List of child handles"
@@ -80,6 +88,13 @@ class FamilySaveParams(BaseModel):
             "'citation_list', 'note_list', 'attribute_list'"
         ),
     )
+
+    def model_dump(self, **kwargs: Any) -> Dict[str, Any]:
+        """Convert to API format, in which the relationship is called type."""
+        data = super().model_dump(**kwargs)
+        if "relationship" in data:
+            data["type"] = data.pop("relationship")
+        return data
 
 
 class FamilyTimelineParams(BaseModel):

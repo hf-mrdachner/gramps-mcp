@@ -16,6 +16,8 @@ Filters for the Gramps object class and can be one of `person`, `family`, `event
 
 GQL supports querying nested properties of Gramps objects, e.g. `primary_name.date.calendar`. See below for a full list of properties – see also [Gramps Data Model](https://gramps-project.org/wiki/index.php/Gramps_Data_Model).
 
+With a local database a type is its name: `type = Birth` and `type.string = Birth` both work, `type.value` does not.
+
 #### List elements by index
 
 Individual elements in list-like properties can be accessed by positional index in square brackets. This can be combined with nested properties, e.g. `primary_name.surname_list[0].surname`.

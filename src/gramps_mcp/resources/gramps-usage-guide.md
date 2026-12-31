@@ -116,6 +116,7 @@ Now create the life event that was documented in that citation:
 - **Father handle** (optional): Handle of the father person
 - **Mother handle** (optional): Handle of the mother person  
 - **Children handles** (optional): List of handles of child persons
+- **Relationship** (optional): "Married", "Unmarried", "Civil Union", "Unknown" or own text. New families without it are "Unknown"
 - **Notes** (optional): If present, use `create_note` tool first, then link to family
 - **Media** (optional): If present, use `create_media` tool first, then link to family
 - **URLs** (optional): Web links with type, path, and description

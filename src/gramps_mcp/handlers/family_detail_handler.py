@@ -115,7 +115,9 @@ async def format_family_detail(client, tree_id: str, handle: str) -> str:
         "Married": "Verheiratet", "Unmarried": "Unverheiratet",
         "Civil Union": "Eingetragene Partnerschaft", "Unknown": "Unbekannt",
     }
-    rel_type_raw = family_data.get("type", "Married") or "Married"
+    rel_type_raw = (
+        family_data.get("relationship") or family_data.get("type") or "Unknown"
+    )
     rel_label = _fam_rel.get(rel_type_raw, rel_type_raw)
     result += f"\n{rel_label}:\n"
 

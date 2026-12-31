@@ -192,5 +192,168 @@ class TestUnloadableObjects:
 
         _, output, texts = self._run(path, monkeypatch, capsys)
 
-        assert "WARN: event/h1: Gramps cannot load geo" in output
+        assert (
+            "WARN: event/h1 (X1): cannot repair: geo is an object of no class" in output
+        )
         assert json.loads(texts["event"])["geo"] == {"lat": 1}
+
+    def _repair_events(self, path, monkeypatch, capsys, *changes):
+        """Store one event per change, run the script, return events and output."""
+        file_conn = sqlite3.connect(path)
+        for index, change in enumerate(changes):
+            row = {
+                **_build_gramps_json("event", {"handle": f"h{index}"}, None),
+                "gramps_id": f"E{index}",
+                **change,
+            }
+            file_conn.execute(
+                "INSERT INTO event (handle, gramps_id, json_data) VALUES (?,?,?)",
+                (f"h{index}", f"E{index}", json.dumps(row)),
+            )
+        file_conn.commit()
+        monkeypatch.setattr(sys, "argv", ["repair", str(path)])
+        main()
+        rows = file_conn.execute("SELECT json_data FROM event ORDER BY handle")
+        events = [json.loads(row[0]) for row in rows.fetchall()]
+        file_conn.close()
+        return events, capsys.readouterr().out
+
+    def test_recognisable_values_are_converted(self, path, monkeypatch, capsys):
+        date = {"_class": "Date", "modifier": "about", "quality": "calculated"}
+        events, output = self._repair_events(
+            path,
+            monkeypatch,
+            capsys,
+            {"date": {**date, "dateval": ["1", "2", "1850", False]}},
+            {"media_list": [{"_class": "MediaRef", "media_handle": "m1"}]},
+            {"type": {"_class": "EventType", "value": "13"}},
+            {"note_list": [{"ref": "n1"}]},
+        )
+
+        assert events[0]["date"]["dateval"] == [1, 2, 1850, False]
+        assert (events[0]["date"]["modifier"], events[0]["date"]["quality"]) == (3, 2)
+        assert events[1]["media_list"][0]["ref"] == "m1"
+        assert events[2]["type"]["value"] == 13
+        assert events[3]["note_list"] == ["n1"]
+        assert "WARN" not in output
+
+    @pytest.mark.parametrize(
+        "change, place",
+        [
+            ({"attribute_list": ["x"]}, "attribute_list[0]"),
+            ({"attribute_list": "x"}, "attribute_list"),
+            ({"attribute_list": [None]}, "attribute_list[0]"),
+            ({"media_list": [{"_class": "MediaRef"}]}, "media_list[0].ref"),
+            ({"media_list": [{"ref": "m", "rect": [1]}]}, "media_list[0].rect"),
+            ({"date": {"_class": "Date", "modifier": "perhaps"}}, "date.modifier"),
+            ({"date": {"_class": "Date", "dateval": ["x", 1, 2]}}, "date.dateval"),
+            ({"note_list": [5]}, "note_list[0]"),
+            ({"description": ["x"]}, "description"),
+            ({"place": 5}, "place"),
+            ({"private": "maybe"}, "private"),
+            ({"type": ["x"]}, "type"),
+            ({"note_list": [["n"]], "extra": {"_class": ["x"]}}, "extra"),
+        ],
+    )
+    def test_unclear_values_stay_and_are_reported(
+        self, path, monkeypatch, capsys, change, place
+    ):
+        events, output = self._repair_events(path, monkeypatch, capsys, change)
+
+        assert f"WARN: event/h0 (E0): cannot repair: {place} is " in output
+        name = place.split("[")[0].split(".")[0]
+        if name in ("attribute_list", "note_list", "description", "extra", "type"):
+            assert events[0][name] == change[name]
+
+    @pytest.mark.parametrize("change", [{"_class": ["x"]}, {"text": {"_class": ["y"]}}])
+    def test_a_damaged_row_does_not_stop_the_others(
+        self, path, monkeypatch, capsys, change
+    ):
+        broken = {"attribute_list": [{"_class": ["x"], "value": {"_class": []}}]}
+        events, output = self._repair_events(
+            path, monkeypatch, capsys, {**broken, **change}, {"media_list": ["m1"]}
+        )
+
+        assert "WARN: event/h0 (E0)" in output
+        assert events[1]["media_list"][0]["ref"] == "m1"
+
+    def test_a_row_that_fails_is_skipped(self, path, monkeypatch, capsys):
+        # Reason: SQLite cannot store a lone surrogate, so writing this row fails.
+        _, output = self._repair_events(
+            path,
+            monkeypatch,
+            capsys,
+            {"description": "\ud800", "media_list": ["m1"]},
+            {"media_list": ["m2"]},
+        )
+
+        assert "WARN: event/h0 (E0): skipped, UnicodeEncodeError" in output
+        assert "event       : scanned     2  fixed 1" in output
+
+    def test_columns_of_damaged_json_are_left_alone(self, path, monkeypatch, capsys):
+        self._fill(
+            path,
+            {
+                **_UNLOADABLE,
+                "family": {"father_handle": ["x"]},
+                "person": {
+                    "primary_name": {"first_name": {"a": 1}},
+                },
+            },
+        )
+
+        _, output, _ = self._run(path, monkeypatch, capsys)
+
+        assert "WARN: family/h1: columns not checked" in output
+        assert "WARN: person/h1: columns not checked" in output
+
+    @pytest.mark.parametrize("option", [["--dry-run"], []])
+    def test_doubtful_types_are_listed(self, path, monkeypatch, capsys, option):
+        ours, other = "0123456789abcdef" * 2, "a1b2c3d4e5f6"
+        cases = [
+            ("note", ours, "N1", 12),
+            ("note", ours[::-1], "N2", 14),
+            ("note", other, "N3", 12),
+            ("note", "f" * 32, "N4", 21),
+            ("repository", ours, "R1", 7),
+            ("repository", other, "R2", 7),
+        ]
+        file_conn = sqlite3.connect(path)
+        for table, handle, gramps_id, number in cases:
+            built = {"handle": handle, "gramps_id": gramps_id, "change": 1}
+            data = _build_gramps_json(table, built, None)
+            data["type"]["value"] = number
+            if table == "note":
+                data["text"]["string"] = "secret"
+            file_conn.execute(
+                f"INSERT INTO {table} (handle, gramps_id, json_data) VALUES (?,?,?)",
+                (handle, gramps_id, json.dumps(data)),
+            )
+        file_conn.commit()
+        before = list(file_conn.iterdump())
+        monkeypatch.setattr(sys, "argv", ["repair", str(path), *option])
+
+        main()
+
+        output = capsys.readouterr().out
+        listed = output.split("Type possibly wrong, please check (3")[1]
+        lines = [line.strip() for line in listed.splitlines() if "Gramps shows" in line]
+        assert lines == [
+            "note N1: Gramps shows 'Source Note', may have been meant as 'Event Note'",
+            "note N4: Gramps shows 'Source text', may have been meant as 'HTML code'",
+            "repository R1: Gramps shows 'Bookstore', may have been meant as "
+            "'Specialty Archive'",
+        ]
+        assert "are right, but are listed too" in listed
+        assert "secret" not in output
+        assert list(file_conn.iterdump()) == before
+        file_conn.close()
+
+    def test_link_without_text_is_reported(self, path, monkeypatch, capsys):
+        tag = {"name": {"value": 8}, "value": 5, "ranges": [[0, 1]]}
+        text = {"_class": "StyledText", "string": "a", "tags": [tag]}
+
+        self._fill(path, {**_UNLOADABLE, "note": {"text": text}})
+        _, output, _ = self._run(path, monkeypatch, capsys)
+
+        assert "cannot repair: text.tags[0].value is not a text" in output

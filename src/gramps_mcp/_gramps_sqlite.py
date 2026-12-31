@@ -85,7 +85,7 @@ def _normalize(obj: Any) -> Any:
 
     cls = obj.get("_class", "")
 
-    if cls in TYPE_MAPS:
+    if isinstance(cls, str) and cls in TYPE_MAPS:
         return type_name(obj)
 
     if cls == "Date":
@@ -1023,6 +1023,7 @@ def _merge_into(base: Dict, patch: Dict, obj_type: str) -> None:
     """
     renamed = _FIELD_PATCH_MAP.get(obj_type, {})
     fields = SCHEMAS.get(OBJECT_CLASS.get(obj_type, ""), {})
+    old_name = _place_name(base) if obj_type == "place" else ""
     for key, val in patch.items():
         if key in _SKIPPED_KEYS or (val is None and key != "date"):
             continue
@@ -1034,14 +1035,21 @@ def _merge_into(base: Dict, patch: Dict, obj_type: str) -> None:
         field = fields.get(gramps_key) or LISTS_BY_NAME.get(gramps_key) or ANY
         path = f"{obj_type}.{key}"
         base[gramps_key] = _convert_known(field, val, base.get(gramps_key), path)
-        if obj_type == "place" and key == "name":
-            _rename_title(base)
+    if obj_type == "place" and patch.get("title") is None:
+        _rename_title(base, old_name)
 
 
-def _rename_title(place: Dict) -> None:
-    """Put the name of a place at the start of its title, in place."""
-    name = place["name"]["value"]
-    if name:
+def _place_name(place: Dict) -> Any:
+    """Return the text of the name of a place, whose JSON may be incomplete."""
+    name = place.get("name")
+    return name.get("value") if isinstance(name, dict) else name
+
+
+def _rename_title(place: Dict, old_name: Any) -> None:
+    """Put a changed name of a place at the start of its title, in place."""
+    name = _place_name(place)
+    # Reason: a title may differ from the name on purpose.
+    if name and name != old_name:
         title = place.get("title") or ""
         suffix = title.split(",", 1)[1] if "," in title else None
         place["title"] = name if suffix is None else f"{name},{suffix}"

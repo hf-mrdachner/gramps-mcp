@@ -129,3 +129,23 @@ async def test_privacy_keeps_notes_of_deceased_persons(family_db, monkeypatch):
     # Attached to a family without a living partner
     _attach_note(family_db, "Family bible", mother_handle=None)
     assert await _family_notes(family_db) == "- General: Family bible (N0009)"
+
+
+@pytest.mark.parametrize(
+    "number, shown", [(0, "Verheiratet:"), (1, "Unverheiratet:"), (3, "Unbekannt:")]
+)
+async def test_relationship_is_shown(family_db, number, shown):
+    conn = sqlite3.connect(family_db)
+    with conn:
+        conn.execute(
+            "UPDATE family SET json_data=json_set(json_data, '$.type.value', ?)",
+            [number],
+        )
+    conn.close()
+    client = GrampsSqliteClient(str(family_db), read_only=True)
+    try:
+        text = await format_family_detail(client, "default", "h_fa_smith")
+    finally:
+        await client.close()
+
+    assert f"\n{shown}\n" in text

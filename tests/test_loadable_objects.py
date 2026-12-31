@@ -24,7 +24,7 @@ from gramps_object_examples import (
 from gramps_object_schema import problems
 from gramps_schema import SCHEMA
 
-from gramps_mcp._gramps_objects import find_unloadable
+from gramps_mcp._gramps_check import find_problems
 from gramps_mcp._gramps_schema import OBJECT_CLASS
 from gramps_mcp._gramps_sqlite import GrampsSqliteDB
 from gramps_mcp.client import GrampsAPIError, close_database, open_database
@@ -57,7 +57,7 @@ class TestPut:
         stored = _put(db, table, **fields[table])
 
         assert problems(stored, OBJECT_CLASS[table]) == []
-        assert find_unloadable(stored) == []
+        assert find_problems(OBJECT_CLASS[table], stored) == []
 
     @pytest.mark.parametrize("table", OBJECT_CLASS)
     def test_read_then_write_changes_nothing(self, db, table):
@@ -108,7 +108,7 @@ class TestPut:
         stored = _put(db, "place", name="Town")
 
         assert problems(stored, "Place") == []
-        assert stored["title"] == "Town"
+        assert stored["title"] == ""
 
 
 class TestValues:
@@ -245,7 +245,7 @@ class TestValues:
         [
             ("person", {"event_ref_list": [{"role": "Primary"}]}, "event_ref_list[0]"),
             ("person", {"event_ref_list": "e1"}, "event_ref_list"),
-            ("person", {"note_list": [{"ref": "n1"}]}, "note_list[0]"),
+            ("person", {"note_list": [{"id": "n1"}]}, "note_list[0]"),
             ("person", {"attribute_list": ["x"]}, "attribute_list[0]"),
             ("person", {"attribute_list": [{"type": ["x"]}]}, "[0].type"),
             ("person", {"attribute_list": [{"type": {"name": "x"}}]}, "[0].type"),
@@ -385,7 +385,7 @@ class TestTools:
         stored = _run_tool(path, name, table, dict(TOOLS[name][size]))
 
         assert problems(stored, OBJECT_CLASS[table]) == []
-        assert find_unloadable(stored) == []
+        assert find_problems(OBJECT_CLASS[table], stored) == []
 
     def test_event_reference_of_a_person_keeps_everything(self, path):
         arguments = dict(TOOLS["create_person"][2])

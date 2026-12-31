@@ -158,11 +158,13 @@ _RETIRED: Dict[str, Dict[int, str]] = {
     },
 }
 # fmt: on
+_FORMER_NOTE_NAMES = frozenset(f"Unknown({value})" for value in range(22, 28))
 _VALUES_BY_NAME: Dict[str, Dict[str, int]] = {
     cls: {**{name: value for value, name in names.items()}, **_ALIASES.get(cls, {})}
     for cls, names in _ALL_MAPS.items()
 }
 _UNNAMED = re.compile(r"Unknown\((-?\d+)\)")
+_NUMBER = re.compile(r"\s*-?\d+\s*")
 
 
 def type_name(obj: Any) -> str:
@@ -241,6 +243,14 @@ def complete_type(
     keys = {"_class", "value", "string"}
     source = value if isinstance(value, dict) else {"value": value}
     number, text = source.get("value"), source.get("string")
+    if isinstance(number, float) and number.is_integer():
+        number = int(number)
+    if (
+        isinstance(value, dict)
+        and isinstance(number, str)
+        and _NUMBER.fullmatch(number)
+    ):
+        number = int(number)
     if isinstance(number, str):
         # Reason: a name in the wrong key is still the name of the type.
         number, text = None, text or number
@@ -256,6 +266,10 @@ def complete_type(
         return value
     if number is None:
         return type_from_name(default if text is None else text, cls)
+    if cls == "NoteType" and text in _FORMER_NOTE_NAMES:
+        # Reason: earlier versions did not know these types, showed them like this
+        # and wrote the text back as a custom type.
+        return type_from_name(text, cls)
     if not text:
         names = _RETIRED.get(cls, {})
         if cls == "SrcAttributeType" and number not in _ALL_MAPS[cls]:
