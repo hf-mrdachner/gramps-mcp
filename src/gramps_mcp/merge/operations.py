@@ -60,6 +60,12 @@ from .events import (
     restore_events,
     with_replaced_events,
 )
+from .families import (
+    FamilyMerge,
+    apply_family_merge,
+    link_unlisted_families,
+    plan_family_merge,
+)
 from .names import merge_names
 from .references import rebuild_person_references
 
@@ -151,6 +157,8 @@ def merge_persons(
 
     event_merge = plan_event_merge(conn, wp, lp)
     changes.extend(event_merge.changes)
+    families = plan_family_merge(conn, wp, lp, event_merge)
+    changes.extend(families.event_changes)
     # Reason: lp itself goes to the backup and must stay as it is.
     absorbed = with_replaced_events(lp, event_merge)
     backlinks = plan_backlink_merge(conn, wp, lp)
@@ -187,6 +195,7 @@ def merge_persons(
         if f == "event_ref_list":
             event_positions = positions
 
+    changes.extend(link_unlisted_families(wp, lp, families))
     changes.extend(merge_names(wp, lp))
     changes.extend(merge_event_indices(wp, lp, event_positions))
     changes.extend(backlinks.changes)
@@ -194,15 +203,12 @@ def merge_persons(
     if dry_run:
         return changes
 
-    loser_family_handles = set(
-        get_list(lp, "family_list") + get_list(lp, "parent_family_list")
-    )
     backup_record: Optional[dict] = None
     try:
         with conn:
             _commit_merge(
                 conn, wp, winner_handle, loser_handle,
-                event_merge, backlinks, loser_family_handles,
+                event_merge, backlinks, families,
             )
             # Reason: written last inside the transaction, so that a failed
             # write rolls the merge back and a failed statement writes nothing.
@@ -227,7 +233,7 @@ def _commit_merge(
     loser_handle: str,
     event_merge: EventMerge,
     backlinks: BacklinkMerge,
-    loser_family_handles: Set[str],
+    families: FamilyMerge,
 ) -> None:
     """
     Execute all merge writes inside an open transaction.
@@ -237,60 +243,13 @@ def _commit_merge(
         wp: Updated winner person JSON.
         winner_handle: Winner handle.
         loser_handle: Loser handle (will be deleted).
-        event_merge: Events to update, delete and replace in families.
+        event_merge: Events to update and delete.
         backlinks: Other persons and notes that referred to the loser.
-        loser_family_handles: Family handles from loser's family/parent_family lists;
-            used for a targeted fetch instead of a full table scan.
+        families: Families that referred to the loser or a deleted event.
     """
     update_row(conn, "person", winner_handle, wp)
 
-    # Only fetch families that actually reference the loser — O(k) not O(N)
-    if loser_family_handles:
-        placeholders = ",".join("?" * len(loser_family_handles))
-        fam_rows = conn.execute(
-            f"SELECT handle, json_data FROM family WHERE handle IN ({placeholders})",
-            list(loser_family_handles),
-        ).fetchall()
-        for row in fam_rows:
-            fam = json.loads(row["json_data"])
-            changed = False
-            if fam.get("father_handle") == loser_handle:
-                fam["father_handle"] = winner_handle
-                changed = True
-            if fam.get("mother_handle") == loser_handle:
-                fam["mother_handle"] = winner_handle
-                changed = True
-            child_refs = get_entries(fam, "child_ref_list")
-            for c in child_refs:
-                if ref_target(c) == loser_handle:
-                    c["ref"] = winner_handle
-                    changed = True
-            if child_refs:
-                # Two ChildRef entries can end up pointing at the same ref
-                # (winner already listed + loser's rewritten entry). Keep the
-                # first entry's frel/mrel, but union citation_list/note_list
-                # from the discarded duplicate(s) so nothing is silently lost.
-                kept_by_ref: Dict[str, dict] = {}
-                order: List[str] = []
-                for c in child_refs:
-                    # Reason: entries that refer to nobody are no duplicates.
-                    ref = ref_target(c) or f"#{len(order)}"
-                    if ref not in kept_by_ref:
-                        kept_by_ref[ref] = c
-                        order.append(ref)
-                        continue
-                    kept = kept_by_ref[ref]
-                    for field in ("citation_list", "note_list"):
-                        for item in get_entries(c, field):
-                            if item not in get_list(kept, field):
-                                append_to_list(kept, field, item)
-                deduped_refs = [kept_by_ref[ref] for ref in order]
-                if len(deduped_refs) != len(child_refs):
-                    fam["child_ref_list"] = deduped_refs
-                    changed = True
-            if changed:
-                update_row(conn, "family", row["handle"], fam)
-
+    apply_family_merge(conn, families)
     apply_event_merge(conn, event_merge)
     apply_backlink_merge(conn, backlinks, winner_handle)
 
