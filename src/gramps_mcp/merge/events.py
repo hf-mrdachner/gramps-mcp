@@ -28,12 +28,13 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Set, Tuple
 
+from .._gramps_references import write_references
 from .._gramps_rows import row_columns, update_row
 from .details import get_list, ref_target, reference_values
 from .event_details import combine_events, compare_events, events_match
-from .references import event_references, rebuild_references
 
-# Classes whose JSON is searched, because the MCP tools write no rows for them
+# Classes whose JSON is searched, because their rows are missing in trees written
+# by earlier versions of the MCP tools
 _SEARCHED_CLASSES = ("Person", "Family", "Note")
 
 
@@ -251,7 +252,6 @@ def apply_event_merge(conn: sqlite3.Connection, merge: EventMerge) -> None:
     """
     for handle, event in merge.updated.items():
         update_row(conn, "event", handle, event)
-        rebuild_references(conn, "Event", handle, event_references(event))
 
     for handle in merge.deleted:
         conn.execute("DELETE FROM event WHERE handle=?", (handle,))
@@ -308,7 +308,7 @@ def restore_events(
             f"VALUES ({', '.join('?' * len(columns))})",
             tuple(columns.values()),
         )
-        rebuild_references(conn, "Event", handle, event_references(event))
+        write_references(conn, "event", handle, event)
 
     existing: Set[str] = set(_load_events(conn, person))
     for handle in dict.fromkeys(referenced):

@@ -8,7 +8,7 @@ gramps/gen/lib (branch maintenance/gramps60).
 
 import json
 import sqlite3
-from typing import Any, List
+from typing import Any, Iterator, List, Tuple
 
 # Reason: no column has a default. Code that leaves one out stores NULL, which a
 # default in the tests would hide.
@@ -153,3 +153,79 @@ def column_mismatches(conn: sqlite3.Connection, table: str) -> List[str]:
                     f"{row['handle']}.{column}: {row[column]!r}, not {expected!r}"
                 )
     return mismatches
+
+
+# Key of a handle or a list of handles -> class of the objects it refers to
+_HANDLE_KEYS = {
+    "citation_list": "Citation",
+    "note_list": "Note",
+    "tag_list": "Tag",
+    "family_list": "Family",
+    "parent_family_list": "Family",
+    "father_handle": "Person",
+    "mother_handle": "Person",
+    "source_handle": "Source",
+    "place": "Place",
+    "famc": "Family",
+}
+# Class of an embedded reference -> class of the object in its "ref"
+_REF_CLASSES = {
+    "ChildRef": "Person",
+    "EventRef": "Event",
+    "MediaRef": "Media",
+    "PersonRef": "Person",
+    "PlaceRef": "Place",
+    "RepoRef": "Repository",
+}
+
+
+def _handles(value: Any) -> Iterator[Tuple[str, str]]:
+    """
+    Find all references in the JSON of an object, whatever its type.
+
+    Deliberately not based on the code under test.
+
+    Args:
+        value: Any part of the JSON.
+
+    Yields:
+        Class and handle of each object referred to.
+    """
+    if isinstance(value, list):
+        for item in value:
+            yield from _handles(item)
+    if not isinstance(value, dict):
+        return
+    if value.get("_class") in _REF_CLASSES and value["ref"]:
+        yield _REF_CLASSES[value["_class"]], value["ref"]
+    for key, item in value.items():
+        if key in _HANDLE_KEYS:
+            handles = item if isinstance(item, list) else [item]
+            yield from ((_HANDLE_KEYS[key], handle) for handle in handles if handle)
+        elif key == "value" and str(item).startswith("gramps://"):
+            cls, _, handle = item[len("gramps://") :].split("/")
+            yield cls, handle
+        else:
+            yield from _handles(item)
+
+
+def reference_mismatches(conn: sqlite3.Connection) -> List[str]:
+    """
+    Compare the whole reference table with the JSON of all objects.
+
+    Args:
+        conn: SQLite connection.
+
+    Returns:
+        Description of each row that is missing, duplicated or outdated.
+    """
+    expected = []
+    for cls in (*set(_HANDLE_KEYS.values()), "Event", "Media", "Repository"):
+        for handle, data in conn.execute(f"SELECT handle, json_data FROM {cls}"):
+            targets = set(_handles(json.loads(data)))
+            expected += [(handle, cls, ref, ref_cls) for ref_cls, ref in targets]
+    rows = [tuple(row) for row in conn.execute("SELECT * FROM reference")]
+    mismatches = [f"missing: {row}" for row in expected if row not in rows]
+    mismatches += [f"outdated: {row}" for row in rows if row not in expected]
+    mismatches += [f"duplicate: {row}" for row in set(rows) if rows.count(row) > 1]
+    return sorted(mismatches)

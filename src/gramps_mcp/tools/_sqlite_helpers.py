@@ -8,6 +8,7 @@ import json
 import time
 from typing import Any, Dict, Optional
 
+from gramps_mcp._gramps_references import write_references
 from gramps_mcp._gramps_sqlite import (
     GrampsSqliteDB,
     _compute_birth_death_indices,
@@ -52,7 +53,7 @@ def _read_object(conn: Any, table: str, handle: str, label: str) -> Dict:
 
 def _write_person(conn: Any, handle: str, person_data: Dict) -> None:
     """
-    Write person JSON back to DB, auto-computing birth/death ref indices.
+    Write person JSON and reference rows, auto-computing birth/death ref indices.
 
     Args:
         conn: Open sqlite3.Connection within an active transaction.
@@ -78,11 +79,12 @@ def _write_person(conn: Any, handle: str, person_data: Dict) -> None:
     )
     if cursor.rowcount == 0:
         raise GrampsAPIError(f"Person with handle '{handle}' not found")
+    write_references(conn, "person", handle, person_data)
 
 
 def _write_object(conn: Any, table: str, handle: str, data: Dict) -> None:
     """
-    Write any non-person object JSON back to DB, updating change timestamp.
+    Write any non-person object JSON and its reference rows, updating change.
 
     Args:
         conn: Open sqlite3.Connection within an active transaction.
@@ -99,6 +101,7 @@ def _write_object(conn: Any, table: str, handle: str, data: Dict) -> None:
     )
     if cursor.rowcount == 0:
         raise GrampsAPIError(f"{table.title()} with handle '{handle}' not found")
+    write_references(conn, table, handle, data)
 
 
 def _make_event_ref(event_handle: str, role: str) -> dict:

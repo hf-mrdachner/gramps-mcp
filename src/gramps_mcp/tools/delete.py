@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Tuple
 
 from mcp.types import TextContent
 
+from gramps_mcp._gramps_references import delete_references
 from gramps_mcp._gramps_rows import update_row
 from gramps_mcp._gramps_sqlite import _TABLE, _TYPE_MAPS
 from gramps_mcp.client import GrampsAPIError
@@ -405,7 +406,7 @@ def _execute_cascade(conn: Any, plan: CascadeResult) -> None:
     Execute a CascadeResult plan in a single SQLite transaction.
 
     Applies JSON unlinks first, then deletes all objects in plan.to_delete,
-    then cleans up the reference table. Rolls back on any error.
+    with the reference rows of everything it writes. Rolls back on any error.
 
     Args:
         conn: Open sqlite3.Connection (write mode).
@@ -444,17 +445,15 @@ def _execute_cascade(conn: Any, plan: CascadeResult) -> None:
                     json_data, _ = _remove_handle_from_json(json_data, del_handle)
                 update_row(conn, obj_type, obj_handle, json_data)
 
-            # 2. Delete objects and clean reference table
+            # 2. Delete objects and their reference rows. Rows of the unlinked
+            # objects are already up to date.
             for entry in plan.to_delete:
                 table = _TABLE[entry.obj_type]
                 conn.execute(
                     f"DELETE FROM {table} WHERE handle = ?",
                     (entry.handle,),  # noqa: S608
                 )
-                conn.execute(
-                    "DELETE FROM reference WHERE obj_handle = ? OR ref_handle = ?",
-                    (entry.handle, entry.handle),
-                )
+                delete_references(conn, entry.handle)
     except _sqlite3.Error as exc:
         raise GrampsAPIError(
             f"SQLite error during delete of {plan.to_delete[0].handle}: {exc}"

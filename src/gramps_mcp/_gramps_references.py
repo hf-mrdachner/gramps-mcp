@@ -20,10 +20,15 @@ Outgoing rows of objects in the Gramps reference table.
 Gramps finds backlinks through this table and rewrites the rows of an object
 from its content whenever it saves the object. This module does the same for
 all objects stored as JSON except tags, which refer to nothing.
+
+Every write to an object table has to be followed by write_references(), and
+every deletion by delete_references(), in the same transaction. A row whose
+object no longer exists makes the References tab of Gramps fail.
 """
 
+import json
 import sqlite3
-from typing import Callable, Dict, List, Set, Tuple
+from typing import Any, Callable, Dict, List, Set, Tuple
 
 # Reason: these tables mirror get_referenced_handles() and get_handle_referents()
 # of the classes in gramps.gen.lib, so that Gramps would write the same rows.
@@ -74,6 +79,26 @@ _PLACE_CHILD_LISTS: Dict[str, Dict[str, str]] = {
 _LISTS_WITH_ATTRIBUTES = ("event_ref_list", "media_list")
 
 
+def _entries(obj: dict, field: str) -> list:
+    """
+    Return the entries of a list field that may be missing, null or damaged.
+
+    Args:
+        obj: Gramps JSON dict.
+        field: Name of the list field.
+
+    Returns:
+        The stored list, or an empty one.
+    """
+    entries = obj.get(field)
+    return entries if isinstance(entries, list) else []
+
+
+def _is_handle(value: Any) -> bool:
+    """Return whether a JSON value can be the handle of an object."""
+    return isinstance(value, str) and bool(value)
+
+
 def _listed_handles(obj: dict, fields: Dict[str, str]) -> Set[Tuple[str, str]]:
     """
     Return the handles stored in plain handle lists of an object.
@@ -88,9 +113,8 @@ def _listed_handles(obj: dict, fields: Dict[str, str]) -> Set[Tuple[str, str]]:
     return {
         (ref_class, handle)
         for field, ref_class in fields.items()
-        # Reason: list fields may be stored as null.
-        for handle in obj.get(field) or []
-        if handle
+        for handle in _entries(obj, field)
+        if _is_handle(handle)
     }
 
 
@@ -111,18 +135,19 @@ def _child_references(
     references: Set[Tuple[str, str]] = set()
     children: List[dict] = []
     for field, single_handles in child_lists.items():
-        for entry in obj.get(field) or []:
-            if not entry:
+        for entry in _entries(obj, field):
+            if not isinstance(entry, dict):
                 # Reason: a null entry refers to nothing.
                 continue
             children.append(entry)
             references.update(
                 (ref_class, entry[key])
                 for key, ref_class in single_handles.items()
-                if entry.get(key)
+                if _is_handle(entry.get(key))
             )
             if field in _LISTS_WITH_ATTRIBUTES:
-                children.extend(filter(None, entry.get("attribute_list") or []))
+                attributes = _entries(entry, "attribute_list")
+                children.extend(a for a in attributes if isinstance(a, dict))
     for child in children:
         references |= _listed_handles(child, _HANDLE_LISTS)
     return references
@@ -139,9 +164,10 @@ def person_references(person: dict) -> Set[Tuple[str, str]]:
         Set of (class name, handle) tuples, like the result of
         Person.get_referenced_handles_recursively() in Gramps.
     """
+    name = person.get("primary_name")
     return (
         _listed_handles(person, _PERSON_HANDLE_LISTS)
-        | _listed_handles(person.get("primary_name") or {}, _HANDLE_LISTS)
+        | _listed_handles(name if isinstance(name, dict) else {}, _HANDLE_LISTS)
         | _child_references(person, _CHILD_LISTS)
     )
 
@@ -157,7 +183,7 @@ def event_references(event: dict) -> Set[Tuple[str, str]]:
         Set of (class name, handle) tuples, like the result of
         Event.get_referenced_handles_recursively() in Gramps.
     """
-    place = {("Place", event["place"])} if event.get("place") else set()
+    place = {("Place", event["place"])} if _is_handle(event.get("place")) else set()
     return (
         place
         | _listed_handles(event, _EVENT_HANDLE_LISTS)
@@ -179,7 +205,7 @@ def family_references(family: dict) -> Set[Tuple[str, str]]:
     parents = {
         ("Person", family[name])
         for name in ("father_handle", "mother_handle")
-        if family.get(name)
+        if _is_handle(family.get(name))
     }
     return (
         parents
@@ -201,8 +227,8 @@ def note_references(note: dict) -> Set[Tuple[str, str]]:
     """
     references = _listed_handles(note, {"tag_list": "Tag"})
     text = note.get("text")
-    for tag in (text.get("tags") or []) if isinstance(text, dict) else []:
-        value = (tag or {}).get("value")
+    for tag in _entries(text, "tags") if isinstance(text, dict) else []:
+        value = tag.get("value") if isinstance(tag, dict) else None
         if isinstance(value, str) and value.startswith("gramps://"):
             parts = value[len("gramps://") :].split("/", 2)
             if len(parts) == 3 and parts[1] == "handle" and parts[2]:
@@ -223,7 +249,7 @@ def citation_references(citation: dict) -> Set[Tuple[str, str]]:
     """
     source = citation.get("source_handle")
     return (
-        ({("Source", source)} if source else set())
+        ({("Source", source)} if _is_handle(source) else set())
         | _listed_handles(citation, _NOTES_AND_TAGS)
         | _child_references(citation, {"media_list": {"ref": "Media"}})
     )
@@ -307,44 +333,91 @@ REFERENCES_BY_TABLE: Dict[str, Tuple[str, Callable[[dict], Set[Tuple[str, str]]]
 }
 
 
-def rebuild_references(
-    conn: sqlite3.Connection,
-    obj_class: str,
-    handle: str,
-    references: Set[Tuple[str, str]],
+def write_references(
+    conn: sqlite3.Connection, table: str, handle: str, obj: dict
 ) -> None:
     """
-    Replace the outgoing reference rows of an object.
+    Replace the outgoing reference rows of an object by those its JSON justifies.
 
     Rows of other objects that point to this one are not touched.
 
     Args:
         conn: SQLite connection (transaction managed by caller).
-        obj_class: Gramps class of the object, e.g. "Person".
+        table: Table of the object, e.g. "person".
         handle: DB handle of the object.
-        references: Everything the object refers to, e.g. from
-            person_references().
+        obj: Complete Gramps JSON of the object.
     """
-    conn.execute("DELETE FROM reference WHERE obj_handle=?", (handle,))
+    delete_references(conn, handle)
+    if table not in REFERENCES_BY_TABLE:
+        return
+    obj_class, references = REFERENCES_BY_TABLE[table]
     conn.executemany(
         "INSERT INTO reference (obj_handle, obj_class, ref_handle, ref_class) "
         "VALUES (?, ?, ?, ?)",
         [
             (handle, obj_class, ref_handle, ref_class)
-            for ref_class, ref_handle in sorted(references)
+            for ref_class, ref_handle in sorted(references(obj))
         ],
     )
 
 
-def rebuild_person_references(
-    conn: sqlite3.Connection, handle: str, person: dict
-) -> None:
+def delete_references(conn: sqlite3.Connection, handle: str) -> None:
     """
-    Replace the outgoing reference rows of a person by those its JSON justifies.
+    Delete the outgoing reference rows of an object.
+
+    Rows that point to the object stay, as in Gramps: they belong to other
+    objects, and are right as long as the JSON of these still names the handle.
 
     Args:
         conn: SQLite connection (transaction managed by caller).
-        handle: DB handle of the person.
-        person: Gramps person JSON dict.
+        handle: DB handle of the object.
     """
-    rebuild_references(conn, "Person", handle, person_references(person))
+    conn.execute("DELETE FROM reference WHERE obj_handle=?", (handle,))
+
+
+def repair_references(conn: sqlite3.Connection, dry_run: bool) -> Tuple[int, int]:
+    """
+    Correct the reference rows of a whole tree, like Rebuild Reference Maps.
+
+    Rows of objects with damaged JSON, and of classes this module does not know,
+    are not touched.
+
+    Args:
+        conn: SQLite connection (transaction managed by caller).
+        dry_run: If True, only count.
+
+    Returns:
+        Number of objects read, and number of objects with wrong rows, including
+        objects that no longer exist.
+    """
+    scanned = fixed = 0
+    for table, (obj_class, references) in REFERENCES_BY_TABLE.items():
+        orphans = (
+            f"FROM reference WHERE obj_class=? AND obj_handle NOT IN "
+            f"(SELECT handle FROM {table})"
+        )
+        fixed += conn.execute(
+            f"SELECT COUNT(DISTINCT obj_handle) {orphans}", (obj_class,)
+        ).fetchone()[0]
+        if not dry_run:
+            conn.execute(f"DELETE {orphans}", (obj_class,))
+        for handle, data in conn.execute(f"SELECT handle, json_data FROM {table}"):
+            scanned += 1
+            try:
+                obj = json.loads(data)
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(obj, dict):
+                continue
+            rows = conn.execute(
+                "SELECT obj_class, ref_class, ref_handle FROM reference "
+                "WHERE obj_handle=?",
+                (handle,),
+            )
+            expected = [(obj_class, *target) for target in references(obj)]
+            if sorted(map(tuple, rows), key=repr) == sorted(expected, key=repr):
+                continue
+            fixed += 1
+            if not dry_run:
+                write_references(conn, table, handle, obj)
+    return scanned, fixed

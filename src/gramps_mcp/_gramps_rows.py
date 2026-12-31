@@ -15,10 +15,11 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 """
-Writing a changed object together with the columns Gramps derives from its JSON.
+Writing a changed object together with everything Gramps derives from its JSON.
 
 Gramps reads some of them instead of the JSON, for example enclosed_by for the
-place tree, so a row whose columns are outdated is shown wrongly.
+place tree, so a row whose columns are outdated is shown wrongly. The same goes
+for the reference table, from which it reads all backlinks.
 """
 
 import json
@@ -26,6 +27,7 @@ import sqlite3
 import time
 from typing import Any, Dict
 
+from ._gramps_references import write_references
 from ._gramps_sqlite import _TABLE, _secondaries
 
 
@@ -48,7 +50,7 @@ def row_columns(obj_type: str, obj: dict) -> Dict[str, Any]:
 
 def update_row(conn: sqlite3.Connection, obj_type: str, handle: str, obj: dict) -> None:
     """
-    Write a changed object with all its columns and the current change time.
+    Write a changed object with its columns, reference rows and change time.
 
     Args:
         conn: SQLite connection (transaction managed by caller).
@@ -66,3 +68,4 @@ def update_row(conn: sqlite3.Connection, obj_type: str, handle: str, obj: dict) 
         f"UPDATE {_TABLE[obj_type]} SET {assignments} WHERE handle=?",  # noqa: S608
         (*columns.values(), handle),
     )
+    write_references(conn, obj_type, handle, obj)

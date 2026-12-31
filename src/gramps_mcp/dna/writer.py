@@ -26,6 +26,7 @@ import time
 import uuid
 from typing import List, Optional
 
+from .._gramps_references import write_references
 from .models import DnaMatch
 from .parser import _parse_header, find_dna_header, is_column_header, parse_segment
 
@@ -171,23 +172,6 @@ def _insert_note(conn: sqlite3.Connection, text: str, private: bool = False) -> 
     return note_handle
 
 
-def _insert_note_reference(
-    conn: sqlite3.Connection, person_handle: str, note_handle: str
-) -> None:
-    """Insert the reference row from a person to a note. The caller commits.
-
-    Args:
-        conn (sqlite3.Connection): Open connection to a Gramps SQLite database.
-        person_handle (str): Handle of the person.
-        note_handle (str): Handle of the note.
-    """
-    conn.execute(
-        "INSERT INTO reference (obj_handle, obj_class, ref_handle, ref_class) "
-        "VALUES (?,?,?,?)",
-        (person_handle, "Person", note_handle, "Note"),
-    )
-
-
 def write_dna_match(
     conn: sqlite3.Connection,
     person_handle: str,
@@ -197,8 +181,8 @@ def write_dna_match(
     """Write a DNA match to the SQLite database and return the new note handle.
 
     Creates a note row containing the serialised match text, appends a
-    PersonRef entry to the owner person's person_ref_list, and inserts a
-    reference row linking the person to the note.
+    PersonRef entry to the owner person's person_ref_list, and updates the
+    reference rows of the person.
 
     Args:
         conn (sqlite3.Connection): Open connection to a Gramps SQLite database.
@@ -232,7 +216,7 @@ def write_dna_match(
             "UPDATE person SET json_data=? WHERE handle=?",
             (json.dumps(person), person_handle),
         )
-        _insert_note_reference(conn, person_handle, note_handle)
+        write_references(conn, "person", person_handle, person)
 
     return note_handle
 
@@ -302,14 +286,12 @@ def save_dna_note(
                 change = int(time.time())
                 # Reason: style ranges are character positions in the old text.
                 styled = {**note["text"], "string": text, "tags": []}
+                changed = {**note, "text": styled, "change": change}
                 conn.execute(
                     "UPDATE note SET json_data=?, change=? WHERE handle=?",
-                    (
-                        json.dumps({**note, "text": styled, "change": change}),
-                        change,
-                        old_handle,
-                    ),
+                    (json.dumps(changed), change, old_handle),
                 )
+                write_references(conn, "note", old_handle, changed)
                 return old_handle
 
             new_handle = _insert_note(conn, text, bool(note.get("private")))
@@ -318,14 +300,9 @@ def save_dna_note(
                     new_handle if h == old_handle else h
                     for h in ref.get("note_list") or []
                 ]
-            if not used_elsewhere:
-                conn.execute(
-                    "DELETE FROM reference WHERE obj_handle=? AND ref_handle=?",
-                    (owner, old_handle),
-                )
         conn.execute(
             "UPDATE person SET json_data=? WHERE handle=?",
             (json.dumps(person), owner),
         )
-        _insert_note_reference(conn, owner, new_handle)
+        write_references(conn, "person", owner, person)
     return new_handle

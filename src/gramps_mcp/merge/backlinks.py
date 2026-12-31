@@ -24,14 +24,13 @@ merged persons are removed, because the winner would refer to themselves.
 
 import json
 import sqlite3
-import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Tuple
 
+from .._gramps_rows import update_row
 from ..privacy import LocalPrivacy, is_privacy_mode
 from .details import get_entries, get_list, ref_target, replace_reference
 from .records import parse_record
-from .references import rebuild_person_references
 
 
 @dataclass
@@ -170,8 +169,8 @@ def plan_backlink_merge(
     old, new = loser["handle"], winner["handle"]
     move = f"to {_label(loser)} now points to {_label(winner)}"
 
-    # Reason: the MCP tools write no reference rows for persons and notes, so
-    # the JSON is searched, once per table.
+    # Reason: rows are missing in trees written by earlier versions of the MCP
+    # tools, so the JSON is searched, once per table.
     for row in conn.execute(
         "SELECT json_data FROM person WHERE handle NOT IN (?, ?) "
         "AND instr(json_data, ?)",
@@ -190,31 +189,14 @@ def plan_backlink_merge(
     return merge
 
 
-def apply_backlink_merge(
-    conn: sqlite3.Connection, merge: BacklinkMerge, winner_handle: str
-) -> None:
+def apply_backlink_merge(conn: sqlite3.Connection, merge: BacklinkMerge) -> None:
     """
     Write the persons and notes that referred to the loser, and their rows.
 
     Args:
         conn: SQLite connection (transaction managed by caller).
         merge: Result of plan_backlink_merge().
-        winner_handle: Handle of the person they refer to now.
     """
-    now = int(time.time())
     for table, objects in (("person", merge.persons), ("note", merge.notes)):
         for handle, obj in objects.items():
-            data = json.dumps({**obj, "change": now}, ensure_ascii=False)
-            conn.execute(
-                f"UPDATE {table} SET json_data=?, change=? WHERE handle=?",
-                (data, now, handle),
-            )
-    for handle, person in merge.persons.items():
-        rebuild_person_references(conn, handle, person)
-    # Reason: the row may be missing; one that exists already points to the
-    # loser, and the caller removes the duplicate after moving it.
-    conn.executemany(
-        "INSERT INTO reference (obj_handle, obj_class, ref_handle, ref_class) "
-        "VALUES (?, 'Note', ?, 'Person')",
-        [(handle, winner_handle) for handle in merge.notes],
-    )
+            update_row(conn, table, handle, obj)

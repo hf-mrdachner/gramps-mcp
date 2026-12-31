@@ -416,14 +416,17 @@ class TestOtherReferences:
         assert _load(conn, "event", "e2") is not None
 
     def test_family_follows_to_the_winner_event(self):
-        """The family's reference keeps its details and gets a correct row."""
+        """The family's reference keeps its details and gets correct rows."""
         ref = {**_eref("e2", FAMILY), "note_list": ["n1"]}
         conn = _make_db({"e1": {}, "e2": {}})
         _add_family(conn, [ref])
         conn.commit()
         changes = _merge(conn)
         assert _refs(conn, "family", "h_f") == [{**ref, "ref": "e1"}]
-        assert _rows(conn, "h_f") == [("Family", "Event", "e1")]
+        assert _rows(conn, "h_f") == [
+            ("Family", "Event", "e1"),
+            ("Family", "Note", "n1"),
+        ]
         assert "family F1: event E2 replaced by E1" in changes
 
     def test_family_with_both_events(self):
@@ -443,5 +446,9 @@ class TestOtherReferences:
             {**_eref("e1", FAMILY), "note_list": ["n1", "n2"]},
             _eref("e1", WITNESS),
         ]
-        assert _rows(conn, "h_f") == [("Family", "Event", "e1")]
+        assert _rows(conn, "h_f") == [
+            ("Family", "Event", "e1"),
+            ("Family", "Note", "n1"),
+            ("Family", "Note", "n2"),
+        ]
         assert any(c.startswith("family F1: ") and "+1 note_list" in c for c in changes)
