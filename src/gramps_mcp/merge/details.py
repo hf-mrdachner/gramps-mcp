@@ -333,7 +333,7 @@ def merge_event_indices(
     changes: List[str] = []
     refs = get_list(kept, "event_ref_list")
     for field in _INDEX_FIELDS:
-        adopted = kept[field] == -1 and other[field] in positions
+        adopted = kept[field] in (None, -1) and other[field] in positions
         index = positions[other[field]] if adopted else kept[field]
         if index is None or not 0 <= index < len(refs):
             continue

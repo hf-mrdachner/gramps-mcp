@@ -76,7 +76,7 @@ def _refs(items: Optional[Iterable]) -> List[str]:
 
 def _owns_event(obj: dict, event_handle: str, births: Iterable[str] = ()) -> bool:
     """Return True if a person/family references the event as a principal."""
-    refs = obj.get("event_ref_list") or []
+    refs = [ref for ref in obj.get("event_ref_list") or [] if ref]
     for ref in refs:
         if ref.get("ref") != event_handle:
             continue

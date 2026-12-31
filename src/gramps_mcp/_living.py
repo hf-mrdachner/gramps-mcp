@@ -81,9 +81,12 @@ def _is_deceased(person: dict, get_event: Optional[Callable]) -> bool:
         return bool(
             _own_events(person, get_event, _DEATH_TYPES, _OWN_ROLES.__contains__)
         )
-    index = person.get("death_ref_index", -1)
+    index = person.get("death_ref_index")
+    if index is None or index < 0:
+        return False
     refs = person.get("event_ref_list") or []
-    return index >= 0 and (index >= len(refs) or _role(refs[index]) in _OWN_ROLES)
+    # Reason: a null reference proves no death, so the person stays protected.
+    return index >= len(refs) or bool(refs[index]) and _role(refs[index]) in _OWN_ROLES
 
 
 # Upper estimates for converting years to Gregorian, by Gramps calendar number.
@@ -216,8 +219,8 @@ def _extract_birth_year(
         # Reason: with several birth events the latest keeps the person protected.
         years = [_birth_year(birth) for birth in births]
         return max((year for year in years if year is not None), default=None)
-    birth_ref_index = person_data.get("birth_ref_index", -1)
-    if birth_ref_index < 0:
+    birth_ref_index = person_data.get("birth_ref_index")
+    if birth_ref_index is None or birth_ref_index < 0:
         return None
     events = person_data.get("extended", {}).get("events", [])
     if birth_ref_index >= len(events):

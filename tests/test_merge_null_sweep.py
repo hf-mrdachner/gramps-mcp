@@ -28,14 +28,19 @@ from typing import Any, Dict, Iterator, Tuple
 
 import pytest
 
+from gramps_mcp._living import _is_living_local
 from gramps_mcp.merge.detect import find_duplicate_persons
 from gramps_mcp.merge.operations import merge_persons, split_person
+from gramps_mcp.privacy import LocalPrivacy
 
 from .conftest_sqlite import _SCHEMA
 from .test_merge_shared_references import _attribute, _media_ref
 from .test_merge_tools import _cref, _eref, _event, _name, _person
 
 Store = Dict[Tuple[str, str], dict]
+# Reason: copying an empty database is much faster than creating its tables.
+_EMPTY_DB = sqlite3.connect(":memory:")
+_EMPTY_DB.executescript(_SCHEMA)
 # Reason: without them a record cannot be identified at all.
 _IDENTITY = ("handle", "gramps_id", "_class")
 
@@ -113,7 +118,7 @@ def _tree(siblings: bool) -> Store:
 
 def _write(conn: sqlite3.Connection, objects: Store) -> None:
     """Write all objects, with the columns that detection reads."""
-    conn.executescript(_SCHEMA)
+    _EMPTY_DB.backup(conn)
     for (table, handle), obj in objects.items():
         conn.execute(
             f"INSERT INTO {table} (handle, gramps_id, json_data) VALUES (?, ?, ?)",
@@ -175,13 +180,22 @@ def _lookup(obj: Any, path: tuple) -> Any:
     return obj
 
 
+def _without_events(objects: Store) -> Store:
+    """Return a copy of the objects in which no person has an event."""
+    none = {"event_ref_list": [], "birth_ref_index": -1}
+    return {k: {**o, **none} if k[0] == "person" else o for k, o in objects.items()}
+
+
 TREE = _tree(siblings=True)
 SEARCH_TREE = _tree(siblings=False)
+PERSONS = [key for key in TREE if key[0] == "person"]
+EVENT_FIELDS = ("event_ref_list", "birth_ref_index", "death_ref_index")
 
 
 @pytest.mark.parametrize("key", SEARCH_TREE, ids="-".join)
-def test_null_is_found_like_an_empty_value(key):
+def test_null_is_found_like_an_empty_value(key, monkeypatch):
     """The duplicate search gives the same result for null and for empty."""
+    monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
     tree = SEARCH_TREE
     assert len(find_duplicate_persons(_connect(tree))) == 1
     for path in _paths(tree[key]):
@@ -227,10 +241,59 @@ def test_merge_and_split_with_one_null(key, privacy, tmp_path, monkeypatch):
         assert json.loads(row["json_data"]) == objects["person", "h_l"], path
 
 
+@pytest.mark.parametrize("privacy", ["false", "true"])
+@pytest.mark.parametrize("field", EVENT_FIELDS)
+@pytest.mark.parametrize("key", PERSONS, ids="-".join)
+def test_null_in_person_without_events(key, field, privacy, tmp_path, monkeypatch):
+    """Null event fields of persons without events change no result."""
+    monkeypatch.setenv("GRAMPS_PRIVACY_MODE", privacy)
+    tree = _without_events(SEARCH_TREE)
+    expected = find_duplicate_persons(_connect(tree))
+    # Reason: the living check of h_x only runs if they are named as a relative.
+    assert "gemeinsame Verwandte" in expected[0].reasons[-1]
+    assert find_duplicate_persons(_connect(_replace(tree, key, (field,), None))) == (
+        expected
+    )
+
+    results = []
+    for number, objects in enumerate((tree, _replace(tree, key, (field,), None))):
+        conn = _connect(objects)
+        backup = str(tmp_path / f"{number}.json")
+        changes = merge_persons(conn, "h_w", "h_l", dry_run=False, backup_file=backup)
+        results.append((changes, split_person(conn, "H_W", backup)))
+    assert results[0] == results[1]
+
+
+@pytest.mark.parametrize(
+    "index,refs", [(None, []), (None, None), (None, [None]), (0, [None])]
+)
+def test_null_is_no_proof_of_death(index, refs):
+    """Without events to look up, a null index or reference proves no death."""
+    person = {"birth_ref_index": None, "death_ref_index": index, "event_ref_list": refs}
+    assert _is_living_local(person) is True
+
+
+class TestOwnerOfEvent:
+    """Null event references do not change whose event it is."""
+
+    @pytest.mark.parametrize("year,private", [(1850, False), (2020, True)])
+    @pytest.mark.parametrize("role", [1, 14, 0])
+    @pytest.mark.parametrize("position", [0, 1])
+    def test_event_private(self, year, private, role, position):
+        """The birth of a possibly living person stays private."""
+        person = _person("h_p", "H_P", "Eva", "Bauer", 0, [_eref("e_p", role)])
+        birth = _event("e_p", "E_P", 12, year)
+        objects = {("person", "h_p"): person, ("event", "e_p"): birth}
+        before = LocalPrivacy(_connect(objects)).event_private("e_p")
+        person["event_ref_list"].insert(position, None)
+
+        # Reason: a custom role tells no birth year, so the person may be living.
+        assert before is (private or role == 0)
+        assert LocalPrivacy(_connect(objects)).event_private("e_p") is before
+
+
 class TestResults:
     """What null values lead to in detail."""
-
-    PERSONS = (("person", "h_w"), ("person", "h_l"))
 
     def _merge(self, *changes: tuple) -> Tuple[list, dict]:
         """Merge after replacing (key, path, value), return changes and winner."""
@@ -251,29 +314,48 @@ class TestResults:
 
     def test_winner_without_primary_name(self):
         """The complete name of the loser is kept as an alternate name."""
-        changes, winner = self._merge((self.PERSONS[0], ("primary_name",), None))
+        changes, winner = self._merge((PERSONS[0], ("primary_name",), None))
         assert "added alternate name" in changes
         added = [n for n in winner["alternate_names"] if n.get("date")]
         assert [n["first_name"] for n in added] == ["Hans"]
 
     def test_loser_without_primary_name(self):
         """No empty name is added."""
-        changes, winner = self._merge((self.PERSONS[1], ("primary_name",), None))
+        changes, winner = self._merge((PERSONS[1], ("primary_name",), None))
         assert "added alternate name" not in changes
         assert None not in winner["alternate_names"]
 
     def test_birth_index_of_null_reference(self):
         """A birth index that points to a null entry is not adopted."""
         _, winner = self._merge(
-            (self.PERSONS[0], ("event_ref_list",), []),
-            (self.PERSONS[0], ("birth_ref_index",), -1),
-            (self.PERSONS[1], ("event_ref_list", 0), None),
+            (PERSONS[0], ("event_ref_list",), []),
+            (PERSONS[0], ("birth_ref_index",), -1),
+            (PERSONS[1], ("event_ref_list", 0), None),
         )
         assert winner["birth_ref_index"] == -1
+
+    @pytest.mark.parametrize("field,kind", [("birth", 12), ("death", 13)])
+    def test_index_of_winner_is_null(self, field, kind):
+        """A null index is adopted from the loser like one that is not set."""
+        name = f"{field}_ref_index"
+        results = [
+            self._merge(
+                (("event", "e_l"), ("type", "value"), kind),
+                (PERSONS[0], ("event_ref_list",), []),
+                (PERSONS[0], ("birth_ref_index",), -1),
+                (PERSONS[1], ("birth_ref_index",), -1),
+                (PERSONS[1], (name,), 0),
+                (PERSONS[0], (name,), value),
+            )
+            for value in (None, -1)
+        ]
+        assert f"adopted {name}" in results[0][0]
+        assert results[0][1][name] == 0
+        assert results[0][0] == results[1][0]
 
     @pytest.mark.parametrize("names", [None, [None]])
     def test_split_without_backup(self, names, tmp_path):
         """Without a backup, null alternate names count as none."""
-        conn = _connect(_replace(TREE, self.PERSONS[0], ("alternate_names",), names))
+        conn = _connect(_replace(TREE, PERSONS[0], ("alternate_names",), names))
         messages = split_person(conn, "H_W", str(tmp_path / "none.json"))
         assert messages[-1] == "No alternate names found — nothing to split."
