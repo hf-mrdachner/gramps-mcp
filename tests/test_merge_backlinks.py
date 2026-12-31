@@ -310,3 +310,41 @@ def test_text_that_looks_like_a_link():
     conn.commit()
     assert merge_persons(conn, "h_w", "h_l", dry_run=False) == []
     assert _load(conn, "note", "n1")["text"]["string"] == text
+
+
+_NO_TARGET = {"_class": "PersonRef", "rel": "Uncle", "note_list": ["n9"]}
+
+
+@pytest.mark.parametrize("entry", [_NO_TARGET, {**_NO_TARGET, "ref": None}, None])
+class TestReferencesToNobody:
+    """Entries without a target are kept as they are."""
+
+    def test_winner(self, entry):
+        """Such an entry of the winner survives next to a removed reference."""
+        conn = _make_db(w=[entry, _ref("h_l")], l=[_ref("h_x", "Uncle")])
+        _merge(conn)
+        assert _refs(conn, "h_w") == [entry, _ref("h_x", "Uncle")]
+
+    def test_loser(self, entry):
+        """An entry of the loser moves on, but is not merged into another."""
+        other = {**_NO_TARGET, "note_list": ["n8"]}
+        conn = _make_db(w=[other], l=[entry, _ref("h_w")])
+        _merge(conn)
+        assert _refs(conn, "h_w") == [other, entry]
+
+    @pytest.mark.parametrize("both", [True, False])
+    def test_third_person(self, entry, both):
+        """Works if the person refers to the loser only, or to both."""
+        own = [_ref("h_w", "Uncle")] if both else []
+        conn = _make_db(x=[entry, *own, _ref("h_l", "Uncle")])
+        _merge(conn)
+        assert _refs(conn, "h_x") == [entry, _ref("h_w", "Uncle")]
+        assert ("Person", "h_w") in _rows(conn, "h_x")
+
+
+def test_null_tag_in_a_note():
+    """A null entry in the tags of a note is kept."""
+    conn = _make_db()
+    _add_note(conn, "n1", [None, _link("h_l")])
+    _merge(conn)
+    assert _load(conn, "note", "n1")["text"]["tags"] == [None, _link("h_w")]

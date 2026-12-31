@@ -49,6 +49,7 @@ from .details import (
     get_list,
     merge_event_indices,
     merge_references,
+    ref_target,
 )
 from .events import (
     EventMerge,
@@ -150,7 +151,9 @@ def merge_persons(
     absorbed = with_replaced_events(lp, event_merge)
     backlinks = plan_backlink_merge(conn, wp, lp)
     winner_refs = [
-        ref for ref in get_list(wp, "person_ref_list") if ref["ref"] == loser_handle
+        ref
+        for ref in get_list(wp, "person_ref_list")
+        if ref_target(ref) == loser_handle
     ]
     wp, absorbed, removed = without_mutual_references(conn, wp, absorbed)
     changes.extend(removed)

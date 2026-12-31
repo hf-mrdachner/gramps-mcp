@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Tuple
 
 from ..privacy import LocalPrivacy, is_privacy_mode
-from .details import get_list, replace_reference
+from .details import get_list, ref_target, replace_reference
 from .references import rebuild_person_references
 
 
@@ -93,8 +93,8 @@ def without_mutual_references(
     # Reason: a reference of the winner to themselves is no result of this merge.
     for person, handles in ((winner, {loser["handle"]}), (loser, set(targets))):
         refs = get_list(person, "person_ref_list")
-        kept = [ref for ref in refs if ref["ref"] not in handles]
-        removed += [(person, ref) for ref in refs if ref["ref"] in handles]
+        kept = [ref for ref in refs if ref_target(ref) not in handles]
+        removed += [(person, ref) for ref in refs if ref_target(ref) in handles]
         changed = len(kept) != len(refs)
         results.append({**person, "person_ref_list": kept} if changed else person)
 
@@ -153,7 +153,7 @@ def plan_backlink_merge(
         text = note.get("text")
         # Reason: a text that just ends with the same characters is no link.
         tags = get_list(text, "tags") if isinstance(text, dict) else []
-        tags = [tag for tag in tags if tag.get("value") == link]
+        tags = [tag for tag in tags if tag and tag.get("value") == link]
         for tag in tags:
             tag["value"] = f"gramps://Person/handle/{new}"
         if tags:
