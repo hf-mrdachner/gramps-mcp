@@ -17,8 +17,6 @@ from ._living import (
 )
 
 _BURIAL_TYPES = {19, 24, "Burial", "Cremation"}
-# Roles of the person born, if the birth is not entered as Primary
-_BORN_ROLES = _CHILD_ROLES | {15, "Multiple birth"}
 
 
 def _own_births(
@@ -30,7 +28,7 @@ def _own_births(
     Primary comes first, then the roles of a child. With custom_roles, a custom
     role counts if there is nothing better, as in the privacy filter.
     """
-    checks = [_OWN_ROLES.__contains__, _BORN_ROLES.__contains__]
+    checks = [_OWN_ROLES.__contains__, _CHILD_ROLES.__contains__]
     if custom_roles:
         checks.append(lambda role: role not in _OTHER_ROLES)
     for is_own in checks:

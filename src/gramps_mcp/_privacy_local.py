@@ -103,7 +103,7 @@ def _owns_event(obj: dict, event_handle: str, births: Iterable[str] = ()) -> boo
         role = _role(ref)
         if role in _PRINCIPAL_ROLES:
             return True
-        # Reason: with the role Child or a custom one, a birth can be the
+        # Reason: with a child role or a custom one, a birth can be the
         # person's own even if the mother is entered as Primary. Somebody with a
         # Primary birth of their own is a midwife or the like in a custom role.
         if event_handle in births and role not in _OTHER_ROLES and (

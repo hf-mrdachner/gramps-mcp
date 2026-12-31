@@ -31,12 +31,14 @@ _PRINCIPAL_ROLES = {
 
 # Roles of somebody else's event (built-in Gramps roles as int and string).
 _OTHER_ROLES = {
-    2, 3, 4, 7, 9, 10, 11, 12, 13, 15, 16, 17, 18,
+    2, 3, 4, 7, 9, 10, 11, 12, 13, 16, 17, 18,
     "Clergy", "Celebrant", "Aide", "Witness", "Informant", "Godparent", "Father",
-    "Mother", "Parent", "Multiple birth", "Friend", "Neighbor", "Officiator",
+    "Mother", "Parent", "Friend", "Neighbor", "Officiator",
 }
 _OWN_ROLES = {-1, 1, "Unknown", "Primary", ""}
-_CHILD_ROLES = {14, "Child"}
+# Roles of somebody who was born at a birth not entered as Primary. Reason: twins
+# can share one birth event, which is then private as long as one of them lives.
+_CHILD_ROLES = {14, 15, "Child", "Multiple birth"}
 _BIRTH_TYPES = {12, "Birth"}
 _DEATH_TYPES = {13, 19, 24, "Death", "Burial", "Cremation"}
 
