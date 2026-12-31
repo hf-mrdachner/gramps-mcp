@@ -66,6 +66,7 @@ from .families import (
     link_unlisted_families,
     plan_family_merge,
 )
+from .locking import write_lock
 from .names import merge_names
 from .references import rebuild_person_references
 
@@ -111,8 +112,8 @@ def merge_persons(
     Merge the loser person into the winner.
 
     In dry_run mode the changes are computed and returned but nothing is
-    written to the database.  When dry_run=False a full transaction is
-    executed and (if backup_file is given) the loser JSON and the deleted events
+    written to the database.  When dry_run=False the database is locked for
+    other programs before anything is read, a full transaction is executed and (if backup_file is given) the loser JSON and the deleted events
     are persisted so split_person can undo the merge later.  The backup is
     written before the commit; if that fails, the whole open transaction on the
     connection is rolled back, including the caller's own uncommitted changes.
@@ -133,6 +134,32 @@ def merge_persons(
             after a database error; the database is not changed.
         sqlite3.Error: If the database refuses the merge, for example because it
             is locked; nothing is changed.
+    """
+    if dry_run:
+        return _merge(conn, winner_handle, loser_handle, dry_run, backup_file)
+    with write_lock(conn):
+        return _merge(conn, winner_handle, loser_handle, dry_run, backup_file)
+
+
+def _merge(
+    conn: sqlite3.Connection,
+    winner_handle: str,
+    loser_handle: str,
+    dry_run: bool,
+    backup_file: Optional[str],
+) -> List[str]:
+    """
+    Compute the merge and, unless this is a dry run, write and commit it.
+
+    Args:
+        conn: SQLite connection, locked by the caller unless this is a dry run.
+        winner_handle: DB handle of the person to keep.
+        loser_handle: DB handle of the person to absorb.
+        dry_run: If True, compute changes without writing.
+        backup_file: Path to the sidecar backup JSON file.
+
+    Returns:
+        Human-readable list of changes, see merge_persons().
     """
     wp_row = conn.execute(
         "SELECT gramps_id, json_data FROM person WHERE handle=?", (winner_handle,)
@@ -355,6 +382,24 @@ def split_person(
         MergeBackupError: If the backup file is damaged; nothing is changed.
         sqlite3.Error: If the database refuses the changes, for example because
             it is locked; nothing is changed.
+    """
+    # Reason: the backup file is read under the lock as well, because another
+    # merge may be adding a record.
+    with write_lock(conn):
+        return _split(conn, gramps_id, backup_file)
+
+
+def _split(conn: sqlite3.Connection, gramps_id: str, backup_file: str) -> List[str]:
+    """
+    Restore the persons merged into gramps_id and commit.
+
+    Args:
+        conn: SQLite connection, locked by the caller.
+        gramps_id: Gramps ID of the merged winner.
+        backup_file: Path to the sidecar backup JSON file.
+
+    Returns:
+        List of human-readable result messages, see split_person().
     """
     messages: List[str] = []
     records = load_backups_for_split(backup_file)

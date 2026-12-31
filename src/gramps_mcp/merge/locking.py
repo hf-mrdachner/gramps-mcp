@@ -14,10 +14,11 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-"""Recognising and explaining a database that another program has locked."""
+"""Locking the database, and explaining that another program has locked it."""
 
 import sqlite3
-from typing import Optional
+from contextlib import contextmanager
+from typing import Iterator, Optional
 
 CLOSE_OTHER_PROGRAM = (
     "Close the program that uses the database, e.g. Gramps Desktop, then try again."
@@ -40,3 +41,33 @@ def is_locked(error: Optional[BaseException]) -> bool:
         isinstance(error, sqlite3.OperationalError)
         and str(error) == "database is locked"
     )
+
+
+@contextmanager
+def write_lock(conn: sqlite3.Connection) -> Iterator[None]:
+    """
+    Keep other programs from writing between the first read and the commit.
+
+    The body has to commit; whatever it leaves uncommitted is rolled back. If a
+    transaction is already open, it is used and stays with whoever started it.
+
+    Args:
+        conn: SQLite connection.
+
+    Yields:
+        None, while the lock is held.
+
+    Raises:
+        sqlite3.OperationalError: If another program has locked the database.
+    """
+    if conn.in_transaction:
+        yield
+        return
+    # Reason: sqlite3 itself starts a transaction only at the first write, so a
+    # change committed after our reads would be overwritten.
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+    finally:
+        # Reason: does nothing after a commit.
+        conn.rollback()
