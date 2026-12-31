@@ -25,6 +25,7 @@ XML/gpkg read-only backends.
 import logging
 import os
 import sqlite3
+from contextlib import nullcontext
 from typing import Dict, List
 
 from mcp.types import TextContent
@@ -32,7 +33,7 @@ from mcp.types import TextContent
 from ..client import GrampsAPIError, get_client
 from ..merge.backup import MergeBackupError
 from ..merge.detect import find_duplicate_persons
-from ..merge.locking import CLOSE_OTHER_PROGRAM, is_locked
+from ..merge.locking import CLOSE_OTHER_PROGRAM, is_locked, write_lock
 from ..merge.operations import SelfMergeError
 from ..merge.operations import merge_persons as _merge_persons
 from ..merge.operations import split_person as _split_person
@@ -226,28 +227,34 @@ async def merge_persons_tool(arguments: Dict) -> List[TextContent]:
         client = get_client()
         conn = _get_sqlite_conn(client)
 
-        wrow = conn.execute(
-            "SELECT handle FROM person WHERE gramps_id=?", (params.winner_id,)
-        ).fetchone()
-        lrow = conn.execute(
-            "SELECT handle FROM person WHERE gramps_id=?", (params.loser_id,)
-        ).fetchone()
+        # Reason: another program may delete a person until the database is
+        # locked. In read-only mode, _require_writable() explains the problem.
+        preview = params.dry_run or client._db._read_only
+        with nullcontext() if preview else write_lock(conn):
+            wrow = conn.execute(
+                "SELECT handle FROM person WHERE gramps_id=?", (params.winner_id,)
+            ).fetchone()
+            lrow = conn.execute(
+                "SELECT handle FROM person WHERE gramps_id=?", (params.loser_id,)
+            ).fetchone()
 
-        if wrow is None:
-            return [TextContent(type="text", text=f"Person not found: {params.winner_id}")]
-        if lrow is None:
-            return [TextContent(type="text", text=f"Person not found: {params.loser_id}")]
+            if wrow is None:
+                text = f"Person not found: {params.winner_id}"
+                return [TextContent(type="text", text=text)]
+            if lrow is None:
+                text = f"Person not found: {params.loser_id}"
+                return [TextContent(type="text", text=text)]
 
-        if not params.dry_run:
-            _require_writable(client)
-        backup = _backup_file(client) if not params.dry_run else None
-        changes = _merge_persons(
-            conn,
-            winner_handle=wrow["handle"],
-            loser_handle=lrow["handle"],
-            dry_run=params.dry_run,
-            backup_file=backup,
-        )
+            if not params.dry_run:
+                _require_writable(client)
+            backup = _backup_file(client) if not params.dry_run else None
+            changes = _merge_persons(
+                conn,
+                winner_handle=wrow["handle"],
+                loser_handle=lrow["handle"],
+                dry_run=params.dry_run,
+                backup_file=backup,
+            )
 
         action = "Would merge (dry run)" if params.dry_run else "Merged"
         lines = [

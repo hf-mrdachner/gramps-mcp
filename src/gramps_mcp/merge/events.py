@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Set, Tuple
 
 from .._gramps_rows import row_columns, update_row
-from .details import get_list, ref_target, reference_values, replace_reference
+from .details import get_list, ref_target, reference_values
 from .event_details import combine_events, compare_events, events_match
 from .references import event_references, rebuild_references
 
@@ -87,86 +87,52 @@ def _event_roles(person: dict) -> Dict[str, list]:
     return roles
 
 
-def _find_user(
-    conn: sqlite3.Connection, handle: str, ignored: Tuple[str, str]
-) -> Optional[str]:
+def _find_users(
+    conn: sqlite3.Connection, handles: List[str], ignored: Tuple[str, str]
+) -> Dict[str, str]:
     """
-    Find an object that would still refer to an event after the merge.
+    Find objects that would still refer to an event after the merge.
 
     Families are left out, because their references are replaced.
 
     Args:
         conn: SQLite connection.
-        handle: Handle of the event.
+        handles: Handles of the events.
         ignored: Handles of the two merged persons.
 
     Returns:
-        Class and Gramps ID of the object, or None.
+        Handle of each event in use -> class and Gramps ID of the first object
+        that refers to it.
     """
+    users: Dict[str, str] = {}
+    if not handles:
+        return users
     for cls in ("Person", "Note"):
-        # Reason: a note stores the handle at the end of a gramps:// link.
+        # Reason: these tables are large, so they are read once for all events.
+        # Searching in Python is faster than one instr() per event in SQL.
+        for row in conn.execute(
+            f"SELECT gramps_id, json_data FROM {cls.lower()} "
+            "WHERE handle NOT IN (?, ?) AND json_data IS NOT NULL",
+            ignored,
+        ):
+            data = row["json_data"]
+            for handle in handles:
+                if handle not in data or handle in users:
+                    continue
+                # Reason: a note stores the handle at the end of a gramps:// link.
+                if f'"{handle}"' in data or f'/{handle}"' in data:
+                    users[handle] = f"{cls} {row['gramps_id']}"
+    for handle in handles:
+        if handle in users:
+            continue
         row = conn.execute(
-            f"SELECT gramps_id FROM {cls.lower()} WHERE handle NOT IN (?, ?) "
-            "AND (instr(json_data, ?) OR instr(json_data, ?))",
-            (*ignored, f'"{handle}"', f'/{handle}"'),
+            "SELECT obj_class, obj_handle FROM reference WHERE ref_handle=? "
+            f"AND obj_class NOT IN ({','.join('?' * len(_SEARCHED_CLASSES))})",
+            (handle, *_SEARCHED_CLASSES),
         ).fetchone()
         if row is not None:
-            return f"{cls} {row['gramps_id']}"
-    row = conn.execute(
-        "SELECT obj_class, obj_handle FROM reference WHERE ref_handle=? "
-        f"AND obj_class NOT IN ({','.join('?' * len(_SEARCHED_CLASSES))})",
-        (handle, *_SEARCHED_CLASSES),
-    ).fetchone()
-    return None if row is None else f"{row['obj_class']} {row['obj_handle']}"
-
-
-def _replace_in_family(family: dict, merge: EventMerge) -> List[str]:
-    """
-    Let a family refer to the winner's events instead of the deleted ones.
-
-    Args:
-        family: Family JSON, modified in place.
-        merge: Events that are replaced.
-
-    Returns:
-        Descriptions of the changes.
-    """
-    changes: List[str] = []
-    for old, new in merge.replacements.items():
-        details = replace_reference(family, "event_ref_list", old, new)
-        if details is None:
-            continue
-        text = f"event {merge.labels[old]} replaced by {merge.labels[new]}"
-        changes.append("; ".join([text, *details]))
-    return changes
-
-
-def _replace_in_families(
-    conn: sqlite3.Connection, merge: EventMerge
-) -> List[Tuple[str, dict, List[str]]]:
-    """
-    Return the families that refer to a deleted event, already corrected.
-
-    Args:
-        conn: SQLite connection.
-        merge: Events that are replaced.
-
-    Returns:
-        Handle, new JSON and descriptions of the changes of each family.
-    """
-    families: Dict[str, dict] = {}
-    for handle in merge.replacements:
-        for row in conn.execute(
-            "SELECT handle, json_data FROM family WHERE instr(json_data, ?)",
-            (f'"{handle}"',),
-        ):
-            families[row["handle"]] = json.loads(row["json_data"])
-    result = []
-    for handle, family in families.items():
-        changes = _replace_in_family(family, merge)
-        if changes:
-            result.append((handle, family, changes))
-    return result
+            users[handle] = f"{row['obj_class']} {row['obj_handle']}"
+    return users
 
 
 def plan_event_merge(conn: sqlite3.Connection, winner: dict, loser: dict) -> EventMerge:
@@ -189,6 +155,16 @@ def plan_event_merge(conn: sqlite3.Connection, winner: dict, loser: dict) -> Eve
     winner_roles, loser_roles = _event_roles(winner), _event_roles(loser)
     for handle, event in {**loser_events, **winner_events}.items():
         merge.labels[handle] = event.get("gramps_id") or handle
+
+    # Reason: combining events changes nothing that events_match() looks at, so
+    # no other event can find a counterpart below.
+    candidates = [
+        handle
+        for handle, event in loser_events.items()
+        if handle not in winner_events
+        and any(events_match(kept, event) for kept in winner_events.values())
+    ]
+    users = _find_users(conn, candidates, (winner["handle"], loser["handle"]))
 
     for old, event in loser_events.items():
         # Reason: the winner needs its own events, even if two of them are equal.
@@ -217,10 +193,9 @@ def plan_event_merge(conn: sqlite3.Connection, winner: dict, loser: dict) -> Eve
                 merge.changes.append(f"{label} kept next to {'; '.join(conflicts)}")
             continue
         new, missing = best
-        user = _find_user(conn, old, (winner["handle"], loser["handle"]))
-        if user:
+        if old in users:
             merge.changes.append(
-                f"{label} kept next to {merge.labels[new]}: still used by {user}"
+                f"{label} kept next to {merge.labels[new]}: still used by {users[old]}"
             )
             continue
         before = deepcopy(winner_events[new])
@@ -239,9 +214,6 @@ def plan_event_merge(conn: sqlite3.Connection, winner: dict, loser: dict) -> Eve
         ]
         summary = f"dedupliziert {len(types)} Event(s): {', '.join(types)}"
         merge.changes.insert(0, summary)
-    for _, family, changes in _replace_in_families(conn, merge):
-        label = family.get("gramps_id") or family.get("handle")
-        merge.changes += [f"family {label}: {change}" for change in changes]
     return merge
 
 
@@ -269,9 +241,9 @@ def with_replaced_events(person: dict, merge: EventMerge) -> dict:
 
 def apply_event_merge(conn: sqlite3.Connection, merge: EventMerge) -> None:
     """
-    Write the events, the families and their reference rows.
+    Write the events and their reference rows.
 
-    The references of the two persons are left to the caller.
+    The references of the two persons and of families are left to the caller.
 
     Args:
         conn: SQLite connection (transaction managed by caller).
@@ -280,20 +252,6 @@ def apply_event_merge(conn: sqlite3.Connection, merge: EventMerge) -> None:
     for handle, event in merge.updated.items():
         update_row(conn, "event", handle, event)
         rebuild_references(conn, "Event", handle, event_references(event))
-
-    # Reason: read again, the merge may have replaced the loser as a parent.
-    for handle, family, _ in _replace_in_families(conn, merge):
-        update_row(conn, "family", handle, family)
-        # Reason: rows the merge would duplicate are removed by the caller.
-        conn.executemany(
-            "INSERT INTO reference (obj_handle, obj_class, ref_handle, ref_class) "
-            "VALUES (?, 'Family', ?, 'Event')",
-            [
-                (handle, new)
-                for new in dict.fromkeys(merge.replacements.values())
-                if any(ref_target(ref) == new for ref in family["event_ref_list"])
-            ],
-        )
 
     for handle in merge.deleted:
         conn.execute("DELETE FROM event WHERE handle=?", (handle,))
