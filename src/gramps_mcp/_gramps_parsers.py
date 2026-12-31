@@ -235,6 +235,7 @@ def _parse_person(el, events_by_handle: Dict) -> Dict:
     Returns:
         Dict with keys: ``handle``, ``gramps_id``, ``change``, ``gender``,
         ``primary_name``, ``birth_ref_index``, ``death_ref_index``,
+        ``burial_as_death``,
         ``event_ref_list``, ``family_list``, ``parent_family_list``,
         ``note_list``, ``citation_list``, ``media_list``, ``urls``,
         ``address_list``.
@@ -307,6 +308,7 @@ def _parse_person(el, events_by_handle: Dict) -> Dict:
         "primary_name": primary_name,
         "birth_ref_index": birth_ref_index,
         "death_ref_index": death_ref_index,
+        "burial_as_death": True,  # shown as the death if none is recorded
         "event_ref_list": event_ref_list,
         "family_list": parentin,        # families where this person is spouse/parent
         "parent_family_list": childof,  # families where this person is a child

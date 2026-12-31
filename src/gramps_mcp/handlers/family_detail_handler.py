@@ -293,26 +293,18 @@ async def _get_birth_death_dates(client, tree_id: str, person_data: dict) -> tup
         )
         full_person_data = await redact_if_living(full_person_data, client, tree_id)
 
-        extended = full_person_data.get("extended", {})
-        events = extended.get("events", [])
-
         birth_info = ""
         death_info = ""
 
-        # Check for birth event
-        birth_ref_index = full_person_data.get("birth_ref_index", -1)
-        if birth_ref_index >= 0 and birth_ref_index < len(events):
-            birth_event = events[birth_ref_index]
+        privacy = PrivacyFilter(client, tree_id)
+        birth_event, death_event = await privacy.birth_and_death(full_person_data)
+        if birth_event:
             birth_date = format_date(birth_event.get("date", {}))
             birth_place = await format_place(
                 client, tree_id, birth_event.get("place", ""), inline=True
             )
             birth_info = f"{birth_date} - {birth_place}" if birth_place else birth_date
-
-        # Check for death event
-        death_ref_index = full_person_data.get("death_ref_index", -1)
-        if death_ref_index >= 0 and death_ref_index < len(events):
-            death_event = events[death_ref_index]
+        if death_event:
             death_date = format_date(death_event.get("date", {}))
             death_place = await format_place(
                 client, tree_id, death_event.get("place", ""), inline=True

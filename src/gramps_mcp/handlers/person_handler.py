@@ -23,7 +23,7 @@ Provides clean, direct formatting of person data from handles.
 import logging
 
 from ..models.api_calls import ApiCalls
-from ..privacy import redact_if_living
+from ..privacy import PrivacyFilter, redact_if_living
 from .date_handler import format_date
 from .place_handler import format_place
 from .url_utils import url_description
@@ -77,33 +77,21 @@ async def format_person(client, tree_id: str, handle: str) -> str:
         # First line: Name (gender) - gramps_id - [handle]
         result = f"{name} ({gender_display}) - {gramps_id} - [{handle}]\n"
 
-        # Get birth and death events
         extended = person_data.get("extended", {})
         events = extended.get("events", [])
+        event_ref_list = person_data.get("event_ref_list") or []
 
-        # Birth event
-        birth_ref_index = person_data.get("birth_ref_index", -1)
-        event_ref_list = person_data.get("event_ref_list", [])
-        if (
-            birth_ref_index >= 0
-            and birth_ref_index < len(event_ref_list)
-            and birth_ref_index < len(events)
-        ):
-            birth_event = events[birth_ref_index]
+        # Birth and death events
+        privacy = PrivacyFilter(client, tree_id)
+        birth_event, death_event = await privacy.birth_and_death(person_data)
+        if birth_event:
             birth_date = format_date(birth_event.get("date", {}))
             birth_place = await format_place(
                 client, tree_id, birth_event.get("place", ""), inline=True
             )
             result += f"Born: {birth_date} - {birth_place}\n"
 
-        # Death event
-        death_ref_index = person_data.get("death_ref_index", -1)
-        if (
-            death_ref_index >= 0
-            and death_ref_index < len(event_ref_list)
-            and death_ref_index < len(events)
-        ):
-            death_event = events[death_ref_index]
+        if death_event:
             death_date = format_date(death_event.get("date", {}))
             death_place = await format_place(
                 client, tree_id, death_event.get("place", ""), inline=True

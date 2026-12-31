@@ -38,6 +38,8 @@ async def format_person_detail(client, tree_id: str, handle: str) -> str:
     )
     person_data = await redact_if_living(person_data, client, tree_id)
 
+    privacy = PrivacyFilter(client, tree_id)
+
     # Get person timeline
     is_redacted = is_privacy_mode() and person_data.get("living") is True
     timeline_data = []
@@ -48,7 +50,7 @@ async def format_person_detail(client, tree_id: str, handle: str) -> str:
             handle=handle,
             params={"ratings": True},  # Include citation confidence
         )
-        timeline_data = await PrivacyFilter(client, tree_id).timeline(
+        timeline_data = await privacy.timeline(
             timeline_data, person_data.get("gramps_id", "")
         )
 
@@ -70,24 +72,16 @@ async def format_person_detail(client, tree_id: str, handle: str) -> str:
     parent_family_ids: list = []
     own_family_ids: list = []
 
-    # Birth and death from extended data
-    extended = person_data.get("extended", {})
-    events = extended.get("events", [])
-
-    # Birth event
-    birth_ref_index = person_data.get("birth_ref_index", -1)
-    if birth_ref_index >= 0 and birth_ref_index < len(events):
-        birth_event = events[birth_ref_index]
+    # Birth and death events
+    birth_event, death_event = await privacy.birth_and_death(person_data)
+    if birth_event:
         birth_date = format_date(birth_event.get("date", {}))
         birth_place = await format_place(
             client, tree_id, birth_event.get("place", ""), inline=True
         )
         result += f"Born: {birth_date} - {birth_place}\n"
 
-    # Death event
-    death_ref_index = person_data.get("death_ref_index", -1)
-    if death_ref_index >= 0 and death_ref_index < len(events):
-        death_event = events[death_ref_index]
+    if death_event:
         death_date = format_date(death_event.get("date", {}))
         death_place = await format_place(
             client, tree_id, death_event.get("place", ""), inline=True
@@ -376,22 +370,14 @@ async def _get_birth_death_dates(client, tree_id: str, person_data: dict) -> tup
         )
         full_person_data = await redact_if_living(full_person_data, client, tree_id)
 
-        extended = full_person_data.get("extended", {})
-        events = extended.get("events", [])
-
         birth_date = ""
         death_date = ""
 
-        # Check for birth event
-        birth_ref_index = full_person_data.get("birth_ref_index", -1)
-        if birth_ref_index >= 0 and birth_ref_index < len(events):
-            birth_event = events[birth_ref_index]
+        privacy = PrivacyFilter(client, tree_id)
+        birth_event, death_event = await privacy.birth_and_death(full_person_data)
+        if birth_event:
             birth_date = format_date(birth_event.get("date", {}))
-
-        # Check for death event
-        death_ref_index = full_person_data.get("death_ref_index", -1)
-        if death_ref_index >= 0 and death_ref_index < len(events):
-            death_event = events[death_ref_index]
+        if death_event:
             death_date = format_date(death_event.get("date", {}))
 
         # If still living, show as such

@@ -29,6 +29,7 @@ from mcp.types import TextContent
 
 from ..client import GrampsAPIError, get_client
 from .._gramps_sqlite import EVENT_TYPE as _EVENT_TYPE
+from .._vital_events import is_foreign_vital_event
 from ..privacy import LIVING, LocalPrivacy, is_privacy_mode, person_name, year_only_date
 
 logger = logging.getLogger(__name__)
@@ -245,6 +246,7 @@ def prepare_biography(
     if not row:
         raise GrampsAPIError(f"Person not found: {gramps_id}")
     person = json.loads(row[0])
+    person["event_ref_list"] = [r for r in person.get("event_ref_list") or [] if r]
     privacy = LocalPrivacy(conn)
     if is_privacy_mode() and privacy.person_living(person):
         return f"{gramps_id} is {LIVING}: no biography in privacy mode."
@@ -343,7 +345,7 @@ def prepare_biography(
     for eref in person.get("event_ref_list", []):
         ev = event_rows.get(eref.get("ref", ""), {})
         ev_type = _ev_type_str(ev)
-        if ev_type not in ev_by_type:
+        if ev_type not in ev_by_type or is_foreign_vital_event(eref, ev_type):
             continue
         ev_by_type[ev_type].append(ev)
 
