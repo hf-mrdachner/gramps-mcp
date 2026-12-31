@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Set, Tuple
 
 from .._gramps_rows import row_columns, update_row
-from .details import get_list, reference_values, replace_reference
+from .details import get_list, ref_target, reference_values, replace_reference
 from .event_details import combine_events, compare_events, events_match
 from .references import event_references, rebuild_references
 
@@ -69,12 +69,12 @@ def _load_events(conn: sqlite3.Connection, person: dict) -> Dict[str, dict]:
         Handle -> event JSON.
     """
     events: Dict[str, dict] = {}
-    for ref in get_list(person, "event_ref_list"):
+    for handle in map(ref_target, get_list(person, "event_ref_list")):
         row = conn.execute(
-            "SELECT json_data FROM event WHERE handle=?", (ref["ref"],)
+            "SELECT json_data FROM event WHERE handle=?", (handle,)
         ).fetchone()
         if row is not None:
-            events[ref["ref"]] = json.loads(row["json_data"])
+            events[handle] = json.loads(row["json_data"])
     return events
 
 
@@ -83,7 +83,7 @@ def _event_roles(person: dict) -> Dict[str, list]:
     roles: Dict[str, list] = {}
     refs = get_list(person, "event_ref_list")
     for ref, role in zip(refs, reference_values(person, "event_ref_list")):
-        roles.setdefault(ref["ref"], []).append(role)
+        roles.setdefault(ref_target(ref), []).append(role)
     return roles
 
 
@@ -234,7 +234,7 @@ def plan_event_merge(conn: sqlite3.Connection, winner: dict, loser: dict) -> Eve
 
     if merge.deleted:
         types = [
-            event.get("type", {}).get("string", "?") or "?"
+            (event.get("type") or {}).get("string") or "?"
             for event in merge.deleted.values()
         ]
         summary = f"dedupliziert {len(types)} Event(s): {', '.join(types)}"
@@ -257,7 +257,11 @@ def with_replaced_events(person: dict, merge: EventMerge) -> dict:
         Copy of the person whose references point to no deleted event.
     """
     refs = [
-        {**ref, "ref": merge.replacements.get(ref["ref"], ref["ref"])}
+        (
+            {**ref, "ref": merge.replacements[ref["ref"]]}
+            if ref_target(ref) in merge.replacements
+            else ref
+        )
         for ref in get_list(person, "event_ref_list")
     ]
     return {**person, "event_ref_list": refs}
@@ -287,7 +291,7 @@ def apply_event_merge(conn: sqlite3.Connection, merge: EventMerge) -> None:
             [
                 (handle, new)
                 for new in dict.fromkeys(merge.replacements.values())
-                if any(ref["ref"] == new for ref in family["event_ref_list"])
+                if any(ref_target(ref) == new for ref in family["event_ref_list"])
             ],
         )
 
@@ -319,7 +323,8 @@ def restore_events(
     """
     messages: List[str] = []
     person = backup["loser_json"]
-    referenced = [ref["ref"] for ref in get_list(person, "event_ref_list")]
+    targets = map(ref_target, get_list(person, "event_ref_list"))
+    referenced = [handle for handle in targets if handle]
     deleted = [event["handle"] for event in get_list(backup, "events")]
     for handle in dict.fromkeys(deleted + referenced):
         if handle not in stored:

@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Tuple
 
 from ..privacy import LocalPrivacy, is_privacy_mode
-from .details import get_list, ref_target, replace_reference
+from .details import get_entries, get_list, ref_target, replace_reference
 from .references import rebuild_person_references
 
 
@@ -67,8 +67,8 @@ def _describe(ref: dict, with_relation: bool) -> str:
     """
     parts = [f"rel: {ref['rel']}"] if with_relation and ref.get("rel") else []
     for name in ("citation_list", "note_list"):
-        if get_list(ref, name):
-            parts.append(f"{name}: {', '.join(get_list(ref, name))}")
+        if get_entries(ref, name):
+            parts.append(f"{name}: {', '.join(get_entries(ref, name))}")
     return f" ({'; '.join(parts)})" if parts else ""
 
 

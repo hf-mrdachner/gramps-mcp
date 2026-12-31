@@ -50,6 +50,21 @@ def get_list(obj: dict, field: str) -> list:
     return obj.get(field) or []
 
 
+def get_entries(obj: dict, field: str) -> list:
+    """
+    Return the entries of a list field without those that are null.
+
+    Args:
+        obj: Gramps JSON dict.
+        field: Name of the list field.
+
+    Returns:
+        New list with the stored entries, empty if the field is missing or null.
+        Positions differ from the stored list if that has null entries.
+    """
+    return [entry for entry in get_list(obj, field) if entry is not None]
+
+
 def append_to_list(obj: dict, field: str, item: Union[dict, str]) -> None:
     """
     Append an item to a list field, creating the list if it is missing or null.
@@ -148,8 +163,8 @@ def _merge_attributes(kept: dict, other: dict) -> List[str]:
     """
     changes: List[str] = []
     added = 0
-    own = list(get_list(kept, "attribute_list"))
-    for attribute in get_list(other, "attribute_list"):
+    own = get_entries(kept, "attribute_list")
+    for attribute in get_entries(other, "attribute_list"):
         key = (type_key(attribute.get("type")), attribute.get("value"))
         same = [a for a in own if (type_key(a.get("type")), a.get("value")) == key]
         if same:
@@ -178,7 +193,7 @@ def combine_details(kept: dict, other: dict) -> List[str]:
     changes: List[str] = []
     for field in ("citation_list", "note_list"):
         added = 0
-        for handle in get_list(other, field):
+        for handle in get_entries(other, field):
             if handle not in get_list(kept, field):
                 append_to_list(kept, field, handle)
                 added += 1
@@ -318,18 +333,21 @@ def merge_event_indices(
     changes: List[str] = []
     refs = get_list(kept, "event_ref_list")
     for field in _INDEX_FIELDS:
-        adopted = kept[field] == -1 and other[field] in positions
+        adopted = kept[field] in (None, -1) and other[field] in positions
         index = positions[other[field]] if adopted else kept[field]
         if index is None or not 0 <= index < len(refs):
             continue
-        if _role_key(refs[index]) not in (None, _ROLE_PRIMARY):
+        if adopted and not ref_target(refs[index]):
+            # Reason: a null entry is no birth or death.
+            continue
+        if _role_key(refs[index] or {}) not in (None, _ROLE_PRIMARY):
             # Reason: if both roles are kept, the person's own reference counts.
             index = next(
                 (
                     i
                     for i, ref in enumerate(refs)
-                    if ref["ref"] == refs[index]["ref"]
-                    and _role_key(ref) == _ROLE_PRIMARY
+                    if ref_target(ref) == ref_target(refs[index])
+                    and _role_key(ref or {}) == _ROLE_PRIMARY
                 ),
                 index,
             )
