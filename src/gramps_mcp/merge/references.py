@@ -94,6 +94,9 @@ def _child_references(
     children: List[dict] = []
     for field, single_handles in child_lists.items():
         for entry in obj.get(field) or []:
+            if not entry:
+                # Reason: a null entry refers to nothing.
+                continue
             children.append(entry)
             references.update(
                 (ref_class, entry[key])

@@ -64,6 +64,19 @@ def append_to_list(obj: dict, field: str, item: Union[dict, str]) -> None:
     obj[field].append(item)
 
 
+def ref_target(ref: Optional[dict]) -> Optional[str]:
+    """
+    Return the handle a reference points to.
+
+    Args:
+        ref: Entry of a reference list, possibly null or without a handle.
+
+    Returns:
+        The handle, or None if the entry refers to nobody.
+    """
+    return (ref or {}).get("ref") or None
+
+
 def type_key(value: Any) -> Any:
     """
     Return what identifies a Gramps type such as a role or attribute type.
@@ -192,7 +205,7 @@ def reference_values(obj: dict, field: str) -> List[Any]:
         One value per entry, None where it is empty.
     """
     get_value = _DISTINCTIONS[field][1]
-    values = [get_value(ref) for ref in get_list(obj, field)]
+    values = [get_value(ref or {}) for ref in get_list(obj, field)]
     if field == "event_ref_list":
         for index in (obj.get(name) for name in _INDEX_FIELDS):
             # Reason: a birth or death is the person's own event even if the
@@ -228,9 +241,12 @@ def merge_references(
     other_values = reference_values(other, field)
 
     for idx, ref in enumerate(get_list(other, field)):
-        handle, value = ref["ref"], other_values[idx]
+        handle, value = ref_target(ref), other_values[idx]
         refs = get_list(kept, field)
-        same = [i for i in range(len(values)) if refs[i]["ref"] == handle]
+        # Reason: two entries that refer to nobody are not the same reference.
+        same = [
+            i for i in range(len(values)) if handle and ref_target(refs[i]) == handle
+        ]
         match = next((i for i in same if values[i] == value), None)
         if match is None:
             match = next((i for i in same if None in (values[i], value)), None)
@@ -254,6 +270,35 @@ def merge_references(
         if same:
             details.append(f"{field} {handle}: kept both, different {key}")
     return ([f"+{added} {field}"] if added else []) + details, positions
+
+
+def replace_reference(obj: dict, field: str, old: str, new: str) -> Optional[List[str]]:
+    """
+    Let an object refer to another record instead of the one that is deleted.
+
+    If it already refers to the new record, both references are merged.
+
+    Args:
+        obj: Gramps JSON dict that owns the list, modified in place.
+        field: One of REFERENCE_FIELDS.
+        old: Handle of the deleted record.
+        new: Handle of the record that replaces it.
+
+    Returns:
+        Descriptions of the details that were combined, or None if the object
+        does not refer to the old record.
+    """
+    refs = get_list(obj, field)
+    moved = [{**ref, "ref": new} for ref in refs if ref_target(ref) == old]
+    if not moved:
+        return None
+    if any(ref_target(ref) == new for ref in refs):
+        obj[field] = [ref for ref in refs if ref_target(ref) != old]
+        return merge_references(obj, {field: moved}, field)[0]
+    obj[field] = [
+        {**ref, "ref": new} if ref_target(ref) == old else ref for ref in refs
+    ]
+    return []
 
 
 def merge_event_indices(

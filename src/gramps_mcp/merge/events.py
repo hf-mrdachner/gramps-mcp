@@ -29,7 +29,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from .details import get_list, merge_references, reference_values
+from .details import get_list, reference_values, replace_reference
 from .event_details import combine_events, compare_events, events_match
 from .references import event_references, rebuild_references
 
@@ -133,20 +133,9 @@ def _replace_in_family(family: dict, merge: EventMerge) -> List[str]:
     """
     changes: List[str] = []
     for old, new in merge.replacements.items():
-        refs = get_list(family, "event_ref_list")
-        moved = [{**ref, "ref": new} for ref in refs if ref["ref"] == old]
-        if not moved:
+        details = replace_reference(family, "event_ref_list", old, new)
+        if details is None:
             continue
-        details: List[str] = []
-        if any(ref["ref"] == new for ref in refs):
-            family["event_ref_list"] = [ref for ref in refs if ref["ref"] != old]
-            details, _ = merge_references(
-                family, {"event_ref_list": moved}, "event_ref_list"
-            )
-        else:
-            family["event_ref_list"] = [
-                {**ref, "ref": new} if ref["ref"] == old else ref for ref in refs
-            ]
         text = f"event {merge.labels[old]} replaced by {merge.labels[new]}"
         changes.append("; ".join([text, *details]))
     return changes

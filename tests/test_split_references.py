@@ -259,7 +259,7 @@ class TestWinner:
         assert _rows(conn, "h_l") == {("Note", "n1"), ("Note", "n2")}
 
     def test_persons_referencing_each_other(self, backup):
-        """Merge deletes rows between both; the restored loser gets its own."""
+        """The restored loser gets its row; the winner's reference is gone."""
         conn = _make_db(
             _winner(person_ref_list=[{"ref": "h_l"}]),
             _loser(person_ref_list=[{"ref": "h_w"}]),
@@ -271,7 +271,7 @@ class TestWinner:
         split_person(conn, "I_W", backup)
 
         assert _rows(conn, "h_l") == {("Person", "h_w")}
-        assert ("Person", "h_l") in _rows(conn, "h_w")
+        assert _rows(conn, "h_w") == set()
 
     def test_two_losers(self, backup):
         """All persons merged into the winner get their own rows."""

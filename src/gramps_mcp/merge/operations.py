@@ -30,6 +30,12 @@ import time
 from typing import Dict, List, Optional, Set, Tuple, Union
 
 from ..privacy import LocalPrivacy
+from .backlinks import (
+    BacklinkMerge,
+    apply_backlink_merge,
+    plan_backlink_merge,
+    without_mutual_references,
+)
 from .backup import (
     load_backups,
     newest_events,
@@ -43,6 +49,7 @@ from .details import (
     get_list,
     merge_event_indices,
     merge_references,
+    ref_target,
 )
 from .events import (
     EventMerge,
@@ -142,6 +149,14 @@ def merge_persons(
     changes.extend(event_merge.changes)
     # Reason: lp itself goes to the backup and must stay as it is.
     absorbed = with_replaced_events(lp, event_merge)
+    backlinks = plan_backlink_merge(conn, wp, lp)
+    winner_refs = [
+        ref
+        for ref in get_list(wp, "person_ref_list")
+        if ref_target(ref) == loser_handle
+    ]
+    wp, absorbed, removed = without_mutual_references(conn, wp, absorbed)
+    changes.extend(removed)
 
     # Handles embedded objects and plain handles; see merge_references for the rest
     def _merge_field(f: str) -> None:
@@ -170,6 +185,7 @@ def merge_persons(
 
     changes.extend(merge_names(wp, lp))
     changes.extend(merge_event_indices(wp, lp, event_positions))
+    changes.extend(backlinks.changes)
 
     wp["change"] = int(time.time())
 
@@ -184,7 +200,7 @@ def merge_persons(
         with conn:
             _commit_merge(
                 conn, wp, winner_handle, loser_handle,
-                event_merge, loser_family_handles,
+                event_merge, backlinks, loser_family_handles,
             )
             # Reason: written last inside the transaction, so that a failed
             # write rolls the merge back and a failed statement writes nothing.
@@ -192,6 +208,7 @@ def merge_persons(
                 backup_record = save_backup(
                     backup_file, loser_handle, lp, winner_handle, winner_id, loser_id,
                     events=list(event_merge.deleted.values()),
+                    winner_person_refs=winner_refs,
                 )
     except sqlite3.Error:
         if backup_file and backup_record is not None:
@@ -207,6 +224,7 @@ def _commit_merge(
     winner_handle: str,
     loser_handle: str,
     event_merge: EventMerge,
+    backlinks: BacklinkMerge,
     loser_family_handles: Set[str],
 ) -> None:
     """
@@ -218,6 +236,7 @@ def _commit_merge(
         winner_handle: Winner handle.
         loser_handle: Loser handle (will be deleted).
         event_merge: Events to update, delete and replace in families.
+        backlinks: Other persons and notes that referred to the loser.
         loser_family_handles: Family handles from loser's family/parent_family lists;
             used for a targeted fetch instead of a full table scan.
     """
@@ -279,6 +298,7 @@ def _commit_merge(
                 )
 
     apply_event_merge(conn, event_merge)
+    apply_backlink_merge(conn, backlinks, winner_handle)
 
     conn.execute(
         "UPDATE reference SET obj_handle=? WHERE obj_handle=?",
@@ -367,7 +387,9 @@ def split_person(
     Reads the sidecar backup file written by merge_persons.  The winner
     person is NOT modified — its merged data must be cleaned up manually
     in Gramps afterwards.  Only its rows in the reference table are rebuilt,
-    because the merge moved the loser's rows to it.
+    because the merge moved the loser's rows to it.  Families, references of
+    other persons and links in notes keep pointing to the winner.  References
+    from the winner to the loser are not restored, only reported.
 
     Args:
         conn: SQLite connection.
@@ -418,6 +440,14 @@ def split_person(
                 # merge; they may have been edited or deleted on purpose since.
                 stored = newest_events(records[position:])
                 messages.extend(restore_events(conn, rec, stored))
+                # Reason: records of earlier versions do not have this list.
+                lost = len(get_list(rec, "winner_person_refs"))
+                if lost:
+                    messages.append(
+                        f"NOTE: {lost} reference(s) from {gramps_id} to "
+                        f"{rec['loser_id']} not restored, see winner_person_refs "
+                        "in the backup file."
+                    )
                 restored += 1
                 winner_handles.add(rec["winner_handle"])
         # Reason: the winner may have been edited since the merge, so its
@@ -431,7 +461,8 @@ def split_person(
 
     messages.append(f"Restored: {restored}/{len(matching)} person(s)")
     messages.append(
-        "NOTE: Family links and event assignments need manual review in Gramps."
+        "NOTE: Family links, event assignments, references between persons and "
+        "links in notes need manual review in Gramps."
     )
     messages.append(
         "The winner record still contains all merged data — remove duplicates there."
