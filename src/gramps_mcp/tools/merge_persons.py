@@ -151,7 +151,8 @@ async def merge_persons_tool(arguments: Dict) -> List[TextContent]:
     combined.  Both events are kept if they contradict each other or if
     something else still refers to the loser's event.  The loser's names are
     kept: details of an equal primary name are combined, other names become
-    alternate names.  A backup is saved so
+    alternate names.  References of other persons and links in notes follow
+    to the winner; references between the two are removed.  A backup is saved so
     the merge can be undone with split_person.
 
     Set dry_run=True (default) to preview changes without writing.

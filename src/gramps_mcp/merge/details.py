@@ -256,6 +256,33 @@ def merge_references(
     return ([f"+{added} {field}"] if added else []) + details, positions
 
 
+def replace_reference(obj: dict, field: str, old: str, new: str) -> Optional[List[str]]:
+    """
+    Let an object refer to another record instead of the one that is deleted.
+
+    If it already refers to the new record, both references are merged.
+
+    Args:
+        obj: Gramps JSON dict that owns the list, modified in place.
+        field: One of REFERENCE_FIELDS.
+        old: Handle of the deleted record.
+        new: Handle of the record that replaces it.
+
+    Returns:
+        Descriptions of the details that were combined, or None if the object
+        does not refer to the old record.
+    """
+    refs = get_list(obj, field)
+    moved = [{**ref, "ref": new} for ref in refs if ref["ref"] == old]
+    if not moved:
+        return None
+    if any(ref["ref"] == new for ref in refs):
+        obj[field] = [ref for ref in refs if ref["ref"] != old]
+        return merge_references(obj, {field: moved}, field)[0]
+    obj[field] = [{**ref, "ref": new} if ref["ref"] == old else ref for ref in refs]
+    return []
+
+
 def merge_event_indices(
     kept: dict, other: dict, positions: Dict[int, int]
 ) -> List[str]:

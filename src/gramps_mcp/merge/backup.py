@@ -124,6 +124,7 @@ def save_backup(
     winner_id: str,
     loser_id: str,
     events: Sequence[dict] = (),
+    winner_person_refs: Sequence[dict] = (),
 ) -> dict:
     """
     Append one merge record to the sidecar backup file.
@@ -138,6 +139,8 @@ def save_backup(
         winner_id: Gramps ID of the winner.
         loser_id: Gramps ID of the loser.
         events: Full Gramps JSON of the events the merge deletes.
+        winner_person_refs: The winner's references to the loser, which the
+            merge removes.
 
     Returns:
         The stored record, for remove_backup().
@@ -165,6 +168,7 @@ def save_backup(
         "loser_handle": loser_handle,
         "loser_json": loser_json,
         "events": list(events),
+        "winner_person_refs": list(winner_person_refs),
     }
     try:
         _write_records(backup_file, records + [record])
