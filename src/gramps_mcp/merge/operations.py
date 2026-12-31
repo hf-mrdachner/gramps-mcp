@@ -37,7 +37,8 @@ from .backlinks import (
     without_mutual_references,
 )
 from .backup import (
-    load_backups,
+    load_backups,  # noqa: F401 - imported from here by other modules
+    load_backups_for_split,
     newest_events,
     newest_positions,
     remove_backup,
@@ -122,7 +123,10 @@ def merge_persons(
 
     Raises:
         SelfMergeError: If both handles refer to the same person.
-        MergeBackupError: If the backup cannot be written; nothing is changed.
+        MergeBackupError: If the backup cannot be written, or not be cleaned up
+            after a database error; the database is not changed.
+        sqlite3.Error: If the database refuses the merge, for example because it
+            is locked; nothing is changed.
     """
     wp_row = conn.execute(
         "SELECT gramps_id, json_data FROM person WHERE handle=?", (winner_handle,)
@@ -208,9 +212,9 @@ def merge_persons(
                     events=list(event_merge.deleted.values()),
                     winner_person_refs=winner_refs,
                 )
-    except sqlite3.Error:
+    except sqlite3.Error as e:
         if backup_file and backup_record is not None:
-            remove_backup(backup_file, backup_record)
+            remove_backup(backup_file, backup_record, e)
         raise
 
     return changes
@@ -387,9 +391,14 @@ def split_person(
 
     Returns:
         List of human-readable result messages.
+
+    Raises:
+        MergeBackupError: If the backup file is damaged; nothing is changed.
+        sqlite3.Error: If the database refuses the changes, for example because
+            it is locked; nothing is changed.
     """
     messages: List[str] = []
-    records = load_backups(backup_file)
+    records = load_backups_for_split(backup_file)
     newest = newest_positions(records)
     losers = [r["loser_handle"] for r in records if r["winner_id"] == gramps_id]
     matching = [newest[handle] for handle in dict.fromkeys(losers)]

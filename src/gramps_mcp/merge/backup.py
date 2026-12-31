@@ -33,7 +33,7 @@ from typing import Dict, List, Sequence
 
 
 class MergeBackupError(Exception):
-    """Raised when the undo record of a merge cannot be stored."""
+    """Raised when the merge backup file cannot be used as needed."""
 
 
 def load_backups(backup_file: str) -> List[dict]:
@@ -45,11 +45,70 @@ def load_backups(backup_file: str) -> List[dict]:
 
     Returns:
         List of backup dicts (empty list if file does not exist).
+
+    Raises:
+        OSError: If the file cannot be read.
+        ValueError: If the file is not a JSON list in UTF-8.
     """
-    if os.path.exists(backup_file):
-        with open(backup_file, "r", encoding="utf-8") as f:
-            return json.load(f)
-    return []
+    if not os.path.exists(backup_file):
+        return []
+    with open(backup_file, "r", encoding="utf-8") as f:
+        records = json.load(f)
+    if not isinstance(records, list):
+        raise ValueError("expected a JSON list")
+    return records
+
+
+def _is_complete(record: object) -> bool:
+    """
+    Check whether a record has everything split_person relies on.
+
+    Args:
+        record: Entry of the backup file.
+
+    Returns:
+        False if a part is missing or has the wrong type.
+    """
+    if not isinstance(record, dict) or not {"winner_id", "loser_id"} <= record.keys():
+        return False
+    # Reason: records of earlier versions contain no events.
+    events = record.get("events") or []
+    return (
+        isinstance(record.get("winner_handle"), str)
+        and isinstance(record.get("loser_handle"), str)
+        and isinstance(record.get("loser_json"), dict)
+        and isinstance(events, list)
+        and all(
+            isinstance(e, dict) and isinstance(e.get("handle"), str) for e in events
+        )
+    )
+
+
+def load_backups_for_split(backup_file: str) -> List[dict]:
+    """
+    Load the merge backup records and make sure that they can be used.
+
+    Args:
+        backup_file: Absolute path to the backup JSON file.
+
+    Returns:
+        List of backup dicts (empty list if file does not exist).
+
+    Raises:
+        MergeBackupError: If the file cannot be read or a record is incomplete.
+    """
+    try:
+        records = load_backups(backup_file)
+        for number, record in enumerate(records, start=1):
+            if not _is_complete(record):
+                raise ValueError(f"record {number} is incomplete")
+    except (OSError, ValueError) as e:
+        raise MergeBackupError(
+            f"Nothing was changed: the merge backup file {backup_file} cannot be "
+            f"read ({e}). Repair it or replace it with an intact copy, then split "
+            "again."
+        ) from e
+    return records
 
 
 def newest_positions(records: List[dict]) -> Dict[str, int]:
@@ -152,8 +211,6 @@ def save_backup(
     # Reason: ValueError covers invalid JSON as well as encoding errors.
     try:
         records = load_backups(backup_file)
-        if not isinstance(records, list):
-            raise ValueError("expected a JSON list")
     except (OSError, ValueError) as e:
         raise MergeBackupError(
             f"Nothing was changed: the existing merge backup file {backup_file} "
@@ -180,18 +237,19 @@ def save_backup(
     return record
 
 
-def remove_backup(backup_file: str, record: dict) -> None:
+def remove_backup(backup_file: str, record: dict, cause: Exception) -> None:
     """
     Remove the record of a merge that was not committed.
-
-    Failures are ignored: split_person skips a record whose loser still
-    exists, and the database error is the one the caller has to see.
 
     Args:
         backup_file: Absolute path to the backup JSON file.
         record: Record returned by save_backup().
+        cause: Database error that prevented the merge.
+
+    Raises:
+        MergeBackupError: If the file cannot be changed; also names the cause.
     """
-    with suppress(OSError, ValueError):
+    try:
         records = load_backups(backup_file)
         # Reason: search from the end, an equal earlier record is not ours.
         for i in range(len(records) - 1, -1, -1):
@@ -199,3 +257,10 @@ def remove_backup(backup_file: str, record: dict) -> None:
                 del records[i]
                 _write_records(backup_file, records)
                 return
+    except (OSError, ValueError) as e:
+        # Reason: split_person skips a record whose loser still exists.
+        raise MergeBackupError(
+            f"The merge failed ({cause}) and the database was not changed, but the "
+            f"unused record of this merge could not be removed from {backup_file} "
+            f"({e}). It does no harm as long as the person still exists."
+        ) from cause
