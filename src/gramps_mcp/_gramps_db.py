@@ -45,6 +45,7 @@ from ._gramps_parsers_ext import (
     _parse_source,
 )
 from ._privacy_local import LIVING, LocalPrivacy, is_privacy_mode
+from ._vital_events import own_birth_and_death
 from .client import GrampsAPIError
 
 logger = logging.getLogger(__name__)
@@ -197,10 +198,10 @@ def _name_parts(person: Dict) -> tuple:
 
 def _year_from_date(date: Dict) -> str:
     """Extract a 4-digit year string from a parsed date dict, or ''."""
-    dv = date.get("dateval", [])
+    dv = date.get("dateval") or []
     if len(dv) >= 3 and dv[2]:
         return str(dv[2])
-    s = date.get("text", "")
+    s = date.get("text") or ""
     m = re.search(r"\b(\d{4})\b", s)
     return m.group(1) if m else ""
 
@@ -226,21 +227,9 @@ def _person_summary(
     if _is_hidden(person, privacy):
         return f"<strong>{LIVING}</strong> ({gid})"
     name = _full_name(person)
-    event_refs = person.get("event_ref_list", [])
-
-    birth_year = ""
-    bi = person.get("birth_ref_index", -1)
-    if 0 <= bi < len(event_refs):
-        ev = events.get(event_refs[bi]["ref"])
-        if ev:
-            birth_year = _year_from_date(ev.get("date", {}))
-
-    death_year = ""
-    di = person.get("death_ref_index", -1)
-    if 0 <= di < len(event_refs):
-        ev = events.get(event_refs[di]["ref"])
-        if ev:
-            death_year = _year_from_date(ev.get("date", {}))
+    birth, death = map(privacy.event, own_birth_and_death(person, events.get))
+    birth_year = _year_from_date((birth or {}).get("date") or {})
+    death_year = _year_from_date((death or {}).get("date") or {})
 
     parts = [f"<strong>{name}</strong> ({gid})"]
     if birth_year:
@@ -319,7 +308,7 @@ class GrampsXmlDB:
     def build_extended_person(self, person: Dict) -> Dict:
         """Build the 'extended' block for a person (events + families)."""
         events = []
-        for eref in person.get("event_ref_list", []):
+        for eref in filter(None, person.get("event_ref_list") or []):
             ev = self.events.get(eref.get("ref", ""))
             if ev:
                 events.append(ev)
@@ -351,7 +340,7 @@ class GrampsXmlDB:
         place_handle = event.get("place", "")
         place = self.places.get(place_handle) if place_handle else None
         display_name = place.get("title", "") if place else ""
-        year = _year_from_date(event.get("date", {}))
+        year = _year_from_date(event.get("date") or {})
         return {
             "type": event.get("type", ""),
             "gramps_id": event.get("gramps_id", ""),
@@ -397,7 +386,7 @@ class GrampsXmlDB:
 
         items: List[Dict] = []
 
-        for eref in person.get("event_ref_list", []):
+        for eref in filter(None, person.get("event_ref_list") or []):
             ev = self.events.get(eref.get("ref", ""))
             if ev:
                 items.append(
@@ -476,7 +465,7 @@ class GrampsXmlDB:
                 "name_surname": ps,
                 "gramps_id": parent.get("gramps_id", ""),
             }
-            for eref in parent.get("event_ref_list", []):
+            for eref in filter(None, parent.get("event_ref_list") or []):
                 ev = self.events.get(eref.get("ref", ""))
                 if ev:
                     items.append(

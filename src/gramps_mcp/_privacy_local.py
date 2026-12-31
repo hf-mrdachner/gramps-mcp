@@ -69,6 +69,26 @@ def year_only_date(date: Optional[dict]) -> dict:
     }
 
 
+def redact_event(event: dict, hide_year: bool) -> dict:
+    """
+    Return a copy of a private event for display, without date and place.
+
+    Args:
+        event (dict): Event of a living person or couple.
+        hide_year (bool): False to keep the year.
+
+    Returns:
+        dict: The event with the private fields replaced.
+    """
+    return {
+        **event,
+        "date": {"text": LIVING} if hide_year else year_only_date(event.get("date")),
+        "place": "",
+        "description": "",
+        "living": True,
+    }
+
+
 def _refs(items: Optional[Iterable]) -> List[str]:
     """Return the handles in a list of plain handles and/or ref dicts."""
     return [i.get("ref", "") if isinstance(i, dict) else i for i in items or []]
@@ -83,7 +103,7 @@ def _owns_event(obj: dict, event_handle: str, births: Iterable[str] = ()) -> boo
         role = _role(ref)
         if role in _PRINCIPAL_ROLES:
             return True
-        # Reason: with the role Child or a custom one, a birth can be the
+        # Reason: with a child role or a custom one, a birth can be the
         # person's own even if the mother is entered as Primary. Somebody with a
         # Primary birth of their own is a midwife or the like in a custom role.
         if event_handle in births and role not in _OTHER_ROLES and (
@@ -335,6 +355,13 @@ class LocalPrivacy:
         False for events a living person shares with a deceased partner.
         """
         return self._owned_by(handle, self._all_partners_living)
+
+    def event(self, event: Optional[dict]) -> Optional[dict]:
+        """Return the event for display; see PrivacyFilter.event."""
+        handle = event.get("handle", "") if event else ""
+        if not handle or not is_privacy_mode() or not self.event_private(handle):
+            return event
+        return redact_event(event, self.event_year_private(handle))
 
     def note_private(self, handle: str) -> bool:
         """Return True if the note is attached to living persons only."""

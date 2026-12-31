@@ -5,7 +5,7 @@ Redacts sensitive fields from person data when GRAMPS_PRIVACY_MODE is enabled,
 preventing living persons' data from leaking to AI providers via MCP responses.
 """
 import logging
-from typing import Optional
+from typing import Optional, Tuple
 
 from ._privacy_local import (  # noqa: F401 - re-exported
     LIVING,
@@ -16,8 +16,10 @@ from ._privacy_local import (  # noqa: F401 - re-exported
     _is_birth,
     is_privacy_mode,
     person_name,
+    redact_event,
     year_only_date,
 )
+from ._vital_events import own_birth_and_death
 from .models.api_calls import ApiCalls
 
 logger = logging.getLogger(__name__)
@@ -277,7 +279,7 @@ class PrivacyFilter:
             return await self._private(kind, obj.get("handle", ""))
         return False
 
-    async def event(self, event: dict) -> dict:
+    async def event(self, event: Optional[dict]) -> Optional[dict]:
         """
         Return the event for display, without date/place if it is private.
 
@@ -288,14 +290,26 @@ class PrivacyFilter:
         handle = event.get("handle", "") if event else ""
         if not event or not await self._private("event", handle):
             return event
-        hide_year = await self._private("event_year", handle)
-        return {
-            **event,
-            "date": {"text": LIVING} if hide_year else year_only_date(event.get("date")),
-            "place": "",
-            "description": "",
-            "living": True,
-        }
+        return redact_event(event, await self._private("event_year", handle))
+
+    async def birth_and_death(
+        self, person: dict
+    ) -> Tuple[Optional[dict], Optional[dict]]:
+        """
+        Return a person's own birth and death event for display.
+
+        Args:
+            person (dict): Person from make_api_call with extend=all.
+
+        Returns:
+            Tuple[Optional[dict], Optional[dict]]: Birth and death as returned by
+                event(), None for each that is not recorded.
+        """
+        events = (person.get("extended") or {}).get("events") or []
+        # Reason: not by position, because events that do not exist are left out.
+        by_handle = {event.get("handle"): event for event in events if event}
+        birth, death = own_birth_and_death(person, by_handle.get)
+        return await self.event(birth), await self.event(death)
 
     async def _timeline_date(self, handle: str) -> str:
         """Return the displayable date of a private event."""
