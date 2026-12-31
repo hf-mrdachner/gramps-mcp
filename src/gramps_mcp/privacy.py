@@ -15,6 +15,7 @@ from ._privacy_local import (  # noqa: F401 - re-exported
     _event_owners,
     _is_birth,
     is_privacy_mode,
+    nested_handles,
     person_name,
     redact_event,
     year_only_date,

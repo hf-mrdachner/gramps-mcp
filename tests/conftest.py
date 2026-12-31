@@ -27,8 +27,10 @@ import pytest
 #   - repository: rname, type, url
 #
 # NOT YET PARSED (DTD fields, future work):
-#   attribute, personref, tagref, srcattribute, coord,
-#   lds_ord, familynick, group_as
+#   tagref, srcattribute, coord, familynick, group_as
+#
+# Attributes, associations, LDS ordinances and all nested note and citation
+# references are covered by test_nested_references.py.
 #
 # The Test family (Testor & Testiane von Test, Baumallee 12, Testhausen)
 # serves as the canonical TDD fixture for address parsing and sibling queries.
