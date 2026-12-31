@@ -52,18 +52,18 @@ def load_backups(backup_file: str) -> List[dict]:
     return []
 
 
-def newest_records(records: List[dict]) -> Dict[str, dict]:
+def newest_positions(records: List[dict]) -> Dict[str, int]:
     """
-    Return the last record of each deleted person.
+    Return where the last record of each deleted person is in the list.
 
     Args:
         records: All records of the backup file, oldest first.
 
     Returns:
-        Handle of each loser -> its newest record, whoever the winner was.
+        Handle of each loser -> index of its newest record, whoever the winner was.
     """
     # Reason: the order in the file counts, timestamps only have full seconds.
-    return {record["loser_handle"]: record for record in records}
+    return {record["loser_handle"]: i for i, record in enumerate(records)}
 
 
 def newest_events(records: List[dict]) -> Dict[str, dict]:
@@ -71,7 +71,7 @@ def newest_events(records: List[dict]) -> Dict[str, dict]:
     Return the last stored version of each deleted event.
 
     Args:
-        records: All records of the backup file, oldest first.
+        records: Records to search, oldest first.
 
     Returns:
         Event handle -> newest event JSON.

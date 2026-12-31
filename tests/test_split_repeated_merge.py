@@ -241,3 +241,27 @@ class TestSharedEvents:
         messages = split_person(conn, "I_W", backup)
         assert _load(conn, "event", "e2") == newer
         assert "Event E2 already exists — not overwritten." in messages
+
+    @pytest.mark.parametrize("second", ["h_w", "h_x"])
+    def test_outdated_version_is_not_restored(self, backup, second):
+        """An event deleted by hand is not replaced by a version from before."""
+        conn = _make_db({"e1": {}, "e2": {}, "e3": {}})
+        _add_person(conn, "h_x", [_eref("e3")])
+        conn.commit()
+        _merge(conn, backup)
+        split_person(conn, "I_W", backup)
+        _edit(conn, "event", "e2", place="p2", note_list=["m1"])
+        person = _load(conn, "person", "h_l")
+        _merge_into(conn, second, "h_l", backup)
+        assert _load(conn, "event", "e2") is not None
+        refs = _load(conn, "person", second)["event_ref_list"]
+        kept = [ref for ref in refs if ref["ref"] != "e2"]
+        _edit(conn, "person", second, event_ref_list=kept)
+        _delete(conn, "event", "e2")
+
+        messages = split_person(conn, f"I_{second[2:].upper()}", backup)
+
+        assert _load(conn, "person", "h_l") == person
+        assert _load(conn, "event", "e2") is None
+        assert not any("Restored event" in m for m in messages)
+        assert any("e2" in m and "not in the backup" in m for m in messages)

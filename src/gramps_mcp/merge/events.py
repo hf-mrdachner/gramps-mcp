@@ -343,7 +343,7 @@ def restore_events(
         conn: SQLite connection (transaction managed by caller).
         backup: Backup record as written by save_backup(); records of earlier
             versions contain no events.
-        stored: Result of newest_events() for the whole backup file.
+        stored: Result of newest_events() for this record and all later ones.
 
     Returns:
         Human-readable list of results.

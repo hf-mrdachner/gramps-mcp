@@ -33,7 +33,7 @@ from ..privacy import LocalPrivacy
 from .backup import (
     load_backups,
     newest_events,
-    newest_records,
+    newest_positions,
     remove_backup,
     save_backup,
 )
@@ -379,7 +379,7 @@ def split_person(
     """
     messages: List[str] = []
     records = load_backups(backup_file)
-    newest = newest_records(records)
+    newest = newest_positions(records)
     losers = [r["loser_handle"] for r in records if r["winner_id"] == gramps_id]
     matching = [newest[handle] for handle in dict.fromkeys(losers)]
 
@@ -407,14 +407,17 @@ def split_person(
 
     messages.append(f"Splitting {len(matching)} person(s) from {gramps_id}...")
     restored = 0
-    stored_events = newest_events(records)
     winner_handles: Set[str] = set()
     with conn:
-        for rec in matching:
+        for position in matching:
+            rec = records[position]
             ok, msg = _restore_person(conn, rec, gramps_id)
             messages.append(msg)
             if ok:
-                messages.extend(restore_events(conn, rec, stored_events))
+                # Reason: older records hold events as they were before an undone
+                # merge; they may have been edited or deleted on purpose since.
+                stored = newest_events(records[position:])
+                messages.extend(restore_events(conn, rec, stored))
                 restored += 1
                 winner_handles.add(rec["winner_handle"])
         # Reason: the winner may have been edited since the merge, so its
