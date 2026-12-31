@@ -291,7 +291,8 @@ def replace_reference(obj: dict, field: str, old: str, new: str) -> Optional[Lis
     """
     Let an object refer to another record instead of the one that is deleted.
 
-    If it already refers to the new record, both references are merged.
+    If it already refers to the new record, both references are merged. The
+    birth_ref_index and death_ref_index of a person follow their event.
 
     Args:
         obj: Gramps JSON dict that owns the list, modified in place.
@@ -304,16 +305,32 @@ def replace_reference(obj: dict, field: str, old: str, new: str) -> Optional[Lis
         does not refer to the old record.
     """
     refs = get_list(obj, field)
-    moved = [{**ref, "ref": new} for ref in refs if ref_target(ref) == old]
-    if not moved:
+    old_at = [i for i, ref in enumerate(refs) if ref_target(ref) == old]
+    if not old_at:
         return None
-    if any(ref_target(ref) == new for ref in refs):
-        obj[field] = [ref for ref in refs if ref_target(ref) != old]
-        return merge_references(obj, {field: moved}, field)[0]
-    obj[field] = [
-        {**ref, "ref": new} if ref_target(ref) == old else ref for ref in refs
-    ]
-    return []
+    if not any(ref_target(ref) == new for ref in refs):
+        obj[field] = [
+            {**ref, "ref": new} if ref_target(ref) == old else ref for ref in refs
+        ]
+        return []
+    kept_at = [i for i in range(len(refs)) if i not in old_at]
+    kept: dict = {field: [refs[i] for i in kept_at]}
+    moved: dict = {field: [{**refs[i], "ref": new} for i in old_at]}
+    if field == "event_ref_list":
+        # Reason: both lists are shorter, and merge_references() needs to know
+        # which entry is the birth or death.
+        for name in _INDEX_FIELDS:
+            for part, positions in ((kept, kept_at), (moved, old_at)):
+                if obj.get(name) in positions:
+                    part[name] = positions.index(obj[name])
+    changes, merged_at = merge_references(kept, moved, field)
+    obj[field] = kept[field]
+    for name in _INDEX_FIELDS:
+        if name in moved:
+            obj[name] = merged_at[moved[name]]
+        elif name in kept:
+            obj[name] = kept[name]
+    return changes
 
 
 def merge_event_indices(

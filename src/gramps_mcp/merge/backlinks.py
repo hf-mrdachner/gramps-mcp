@@ -111,6 +111,40 @@ def without_mutual_references(
     return results[0], results[1], changes
 
 
+def move_note_links(
+    conn: sqlite3.Connection, obj_class: str, old: str, new: str
+) -> Dict[str, dict]:
+    """
+    Find the notes with links to a merged-away record and correct the links.
+
+    Nothing is written.
+
+    Args:
+        conn: SQLite connection.
+        obj_class: Gramps class of the record, e.g. "Person".
+        old: Handle of the record to delete.
+        new: Handle of the record that replaces it.
+
+    Returns:
+        Handle -> new JSON of the notes that change.
+    """
+    notes: Dict[str, dict] = {}
+    link = f"gramps://{obj_class}/handle/{old}"
+    for row in conn.execute(
+        "SELECT handle, json_data FROM note WHERE instr(json_data, ?)", (f'{link}"',)
+    ):
+        note = json.loads(row["json_data"])
+        text = note.get("text")
+        # Reason: a text that just ends with the same characters is no link.
+        tags = get_list(text, "tags") if isinstance(text, dict) else []
+        tags = [tag for tag in tags if tag and tag.get("value") == link]
+        for tag in tags:
+            tag["value"] = f"gramps://{obj_class}/handle/{new}"
+        if tags:
+            notes[row["handle"]] = note
+    return notes
+
+
 def plan_backlink_merge(
     conn: sqlite3.Connection, winner: dict, loser: dict
 ) -> BacklinkMerge:
@@ -145,20 +179,9 @@ def plan_backlink_merge(
             text = f"person {_label(person)}: reference {move}"
             merge.changes.append("; ".join([text, *details]))
 
-    link = f"gramps://Person/handle/{old}"
-    for row in conn.execute(
-        "SELECT json_data FROM note WHERE instr(json_data, ?)", (f'{link}"',)
-    ):
-        note = json.loads(row["json_data"])
-        text = note.get("text")
-        # Reason: a text that just ends with the same characters is no link.
-        tags = get_list(text, "tags") if isinstance(text, dict) else []
-        tags = [tag for tag in tags if tag and tag.get("value") == link]
-        for tag in tags:
-            tag["value"] = f"gramps://Person/handle/{new}"
-        if tags:
-            merge.notes[note["handle"]] = note
-            merge.changes.append(f"note {_label(note)}: link {move}")
+    merge.notes = move_note_links(conn, "Person", old, new)
+    for note in merge.notes.values():
+        merge.changes.append(f"note {_label(note)}: link {move}")
     return merge
 
 
