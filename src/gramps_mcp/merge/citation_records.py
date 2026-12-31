@@ -19,9 +19,9 @@ Merging two citations that the user considers to be the same.
 
 Citations can be attached to almost everything, for example to a name or to an
 attribute of a media reference, so whole records are searched for the loser.
-Unlike Gramps, which refuses to merge citations of different sources and keeps
-the more definite confidence, the winner keeps its own source and confidence,
-and those of the loser are reported as dropped.
+Like in Gramps, both must belong to the same source. The winner keeps its own
+page, date and confidence, and different ones of the loser are reported as
+dropped.
 """
 
 import json
@@ -35,7 +35,7 @@ from ..privacy import LocalPrivacy
 from .backlinks import move_note_links
 from .details import replace_nested_handle
 from .event_details import combine_events, compare_records, date_text
-from .records import RecordMerge, records_mentioning
+from .records import RecordMerge, RecordMergeError, records_mentioning
 
 # Table -> plural and singular shown to the user. Notes cannot be cited.
 _CITING: Dict[str, Tuple[str, str]] = {
@@ -50,12 +50,65 @@ _CITING: Dict[str, Tuple[str, str]] = {
 }
 
 
-def _value_text(privacy: LocalPrivacy, name: str, citation: dict) -> str:
+def _source_text(privacy: LocalPrivacy, citation: dict) -> str:
+    """
+    Say to which source a citation belongs.
+
+    Args:
+        privacy: Access to the stored sources.
+        citation: Citation JSON.
+
+    Returns:
+        Part of a sentence with the title and Gramps ID of the source.
+    """
+    handle = citation.get("source_handle")
+    if not handle:
+        return f"{citation['gramps_id']} has no source"
+    source = privacy.get("source", handle) or {}
+    label = f"{source.get('title') or '?'} ({source.get('gramps_id') or handle})"
+    return f"{citation['gramps_id']} belongs to {label}"
+
+
+def _refuse_different_sources(privacy: LocalPrivacy, winner: dict, loser: dict) -> None:
+    """
+    Refuse to merge citations that do not belong to the same source.
+
+    Args:
+        privacy: Access to the stored sources.
+        winner: Citation JSON to keep.
+        loser: Citation JSON to absorb.
+
+    Raises:
+        RecordMergeError: If the sources differ, or if only one has a source.
+    """
+    # Reason: page, date and confidence only mean something together with their
+    # source. Filling an empty page from the other citation would create a
+    # reference that never existed.
+    missing = [c["gramps_id"] for c in (winner, loser) if not c.get("source_handle")]
+    if len(missing) == 2 or winner.get("source_handle") == loser.get("source_handle"):
+        return
+    if missing:
+        advice = (
+            "If they belong to the same source, add the missing source to "
+            f"{missing[0]} first."
+        )
+    else:
+        advice = (
+            "If both are the same source, merge the sources in Gramps Desktop "
+            "first. Otherwise, the citations are not duplicates."
+        )
+    raise RecordMergeError(
+        "Nothing was changed: only citations of the same source can be merged, "
+        f"but {_source_text(privacy, winner)}, {_source_text(privacy, loser)}. "
+        f"{advice}"
+    )
+
+
+def _value_text(name: str, citation: dict) -> str:
     """
     Return a field of a citation for display.
 
     Args:
-        privacy: Access to the stored sources.
         name: Name of the field.
         citation: Citation JSON.
 
@@ -67,43 +120,30 @@ def _value_text(privacy: LocalPrivacy, name: str, citation: dict) -> str:
         return date_text(citation)
     if name == "confidence":
         return CONFIDENCE_LABELS.get(value, repr(value))
-    if name == "source_handle":
-        source = privacy.get("source", value) or {}
-        return f"{source.get('title') or '?'} ({source.get('gramps_id') or value})"
     return repr(value)
 
 
-def _describe_conflicts(
-    privacy: LocalPrivacy, names: List[str], winner: dict, loser: dict
-) -> List[str]:
+def _describe_conflicts(names: List[str], winner: dict, loser: dict) -> List[str]:
     """
     Name the values of the loser that are dropped.
 
     Args:
-        privacy: Access to the stored sources.
         names: Fields that contradict each other.
         winner: Citation JSON to keep.
         loser: Citation JSON to absorb.
 
     Returns:
-        Lines for the user, starting with a different source.
+        One line per field.
     """
     lines: List[str] = []
     for name in names:
-        kept, dropped = (_value_text(privacy, name, c) for c in (winner, loser))
+        kept, dropped = (_value_text(name, c) for c in (winner, loser))
         if kept == dropped:
             # Reason: for example, the calendar of a date is not displayed.
             kept, dropped = (
                 json.dumps(c.get(name), ensure_ascii=False) for c in (winner, loser)
             )
-        if name == "source_handle":
-            warning = (
-                f"WARNING: different sources: kept {kept}, dropped {dropped}. "
-                f"Everything that cites {loser['gramps_id']} will cite {kept}."
-            )
-            lines.insert(0, warning)
-        else:
-            lines.append(f"Different {name}: kept {kept}, dropped {dropped}")
+        lines.append(f"Different {name}: kept {kept}, dropped {dropped}")
     return lines
 
 
@@ -148,10 +188,12 @@ def plan_citation_records(
         description.
 
     Raises:
-        RecordMergeError: If a record that refers to the loser is damaged.
+        RecordMergeError: If the citations belong to different sources, or if a
+            record that refers to the loser is damaged.
     """
     old, new = loser["handle"], winner["handle"]
     privacy = LocalPrivacy(conn)
+    _refuse_different_sources(privacy, winner, loser)
     merge = RecordMerge(f"{loser['gramps_id']} → {winner['gramps_id']}")
 
     citation, absorbed = deepcopy(winner), deepcopy(loser)
@@ -188,6 +230,6 @@ def plan_citation_records(
     )
     if changes:
         merge.details.append(f"{winner['gramps_id']}: {'; '.join(changes)}")
-    merge.details += _describe_conflicts(privacy, conflicts, winner, loser)
+    merge.details += _describe_conflicts(conflicts, winner, loser)
     merge.details += ["", *lines]
     return merge

@@ -659,8 +659,9 @@ async def merge_citations_tool(client, arguments: Dict) -> List[TextContent]:
 
     Everything that cites the loser, also on nested data such as names and
     attributes, and links in notes follow to the winner. The winner takes over
-    what it lacks; where both have different values, also different sources, it
-    keeps its own, and those of the loser are reported as dropped.
+    what it lacks; where both have different values, it keeps its own, and those
+    of the loser are reported as dropped. Citations of different sources are
+    refused.
     dry_run=True by default. Only available with the SQLite backend.
     """
     return run_record_merge(

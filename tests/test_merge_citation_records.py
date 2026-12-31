@@ -290,7 +290,6 @@ class TestCitationData:
                 "attribute_list": [source_attribute],
                 "tag_list": None,
                 "page": "",
-                "source_handle": None,
                 "confidence": None,
             },
             {
@@ -307,7 +306,7 @@ class TestCitationData:
         text = await _merge(conn)
         ids = {"handle": "c1", "gramps_id": "C1", "change": 0}
         assert {**_load(conn, "citation", "c1"), "change": 0} == {**loser, **ids}
-        for name in ("page", "date", "source_handle", "confidence"):
+        for name in ("page", "date", "confidence"):
             assert f"{name} taken over" in text
         assert "now private" in text and "+1 tag_list" in text
         assert "dropped" not in text
@@ -322,7 +321,7 @@ class TestCitationData:
         assert _load(conn, "citation", "c1") == before
         assert "Different page: kept 'p. 1', dropped 'p. 2'" in text
         assert "Different confidence: kept Normal, dropped Very High" in text
-        assert "Different date" not in text and "WARNING" not in text
+        assert "Different date" not in text
 
     async def test_different_dates(self, conn):
         """A difference that is not displayed is shown as stored."""
@@ -330,21 +329,12 @@ class TestCitationData:
         text = await _merge(conn)
         assert "Different date: kept {" in text and '"calendar": 1' in text
 
-    async def test_different_sources(self, conn):
-        """The merge is possible, but starts with a warning."""
-        _store(conn, "source", _object("source", "s1", title="Book A"))
-        _store(conn, "source", _object("source", "s2", title="Book B"))
-        _add_citations(conn, None, {"source_handle": "s2", "page": "p. 2"})
-        text = await _merge(conn)
-        assert _load(conn, "citation", "c1")["source_handle"] == "s1"
-        warning = (
-            "WARNING: different sources: kept Book A (S1), dropped Book B (S2). "
-            "Everything that cites C2 will cite Book A (S1)."
-        )
-        lines = text.splitlines()
-        assert lines.index(warning) < lines.index(
-            "Different page: kept 'p. 1', dropped 'p. 2'"
-        )
+    @pytest.mark.parametrize("sources", [(None, None), (None, ""), ("s1", "s1")])
+    async def test_same_or_no_source(self, conn, sources):
+        """Two citations without a source are not in different sources."""
+        _add_citations(conn, *({"source_handle": source} for source in sources))
+        await _merge(conn)
+        assert _load(conn, "citation", "c1")["source_handle"] == sources[0]
 
 
 async def test_living_names_are_hidden(conn, monkeypatch):
@@ -400,6 +390,51 @@ class TestRefused:
         text = (await merge_citations_tool({**IDS, **ids, "dry_run": dry_run}))[0].text
         assert text.startswith("Error: ") and message in text
         assert list(conn.iterdump()) == before
+
+    @pytest.mark.parametrize("dry_run", [False, True])
+    @pytest.mark.parametrize("page", ["p. 2", "", None])
+    async def test_different_sources(self, conn, page, dry_run):
+        """The loser's page must not end up as a page of the winner's source."""
+        _store(conn, "source", _object("source", "s1", title="Book A"))
+        _store(conn, "source", _object("source", "s2", title="Book B"))
+        self._change(conn, "c1", source_handle="s2", page=page)
+        before = list(conn.iterdump())
+        text = (await merge_citations_tool({**IDS, "dry_run": dry_run}))[0].text
+        assert text.startswith("Error: Nothing was changed: ")
+        assert "C1 belongs to Book B (S2), C2 belongs to Book A (S1)" in text
+        assert "merge the sources in Gramps Desktop first" in text
+        assert list(conn.iterdump()) == before
+        assert not conn.in_transaction
+
+    @pytest.mark.parametrize("dry_run", [False, True])
+    @pytest.mark.parametrize("missing", [None, "", "no key"])
+    @pytest.mark.parametrize("handle", ["c1", "c2"])
+    async def test_one_source_missing(self, conn, handle, missing, dry_run):
+        """No source is different from any source, whichever citation lacks it."""
+        _store(conn, "source", _object("source", "s1", title="Book A"))
+        self._change(conn, handle, source_handle=missing)
+        before = list(conn.iterdump())
+        text = (await merge_citations_tool({**IDS, "dry_run": dry_run}))[0].text
+        other_id = "C2" if handle == "c1" else "C1"
+        assert text.startswith("Error: Nothing was changed: ")
+        assert f"{handle.upper()} has no source" in text
+        assert f"{other_id} belongs to Book A (S1)" in text
+        assert "add the missing source" in text
+        assert list(conn.iterdump()) == before
+
+    async def test_unknown_source(self, conn):
+        """A source that does not exist is named by its handle."""
+        self._change(conn, "c1", source_handle="s8")
+        text = (await merge_citations_tool(MERGE))[0].text
+        assert "C1 belongs to ? (s8), C2 belongs to ? (s1)" in text
+
+    @staticmethod
+    def _change(conn, handle: str, **fields) -> None:
+        """Change fields of a citation; "no key" removes one."""
+        citation = {**_load(conn, "citation", handle), **fields}
+        citation = {k: v for k, v in citation.items() if v != "no key"}
+        conn.execute("DELETE FROM citation WHERE handle=?", (handle,))
+        _store(conn, "citation", citation)
 
     async def test_damaged_record(self, conn):
         """A record that cannot be read is named instead of left behind."""
