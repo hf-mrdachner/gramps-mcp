@@ -149,7 +149,9 @@ async def merge_persons_tool(arguments: Dict) -> List[TextContent]:
     data from the loser into the winner.  Duplicate events (same type,
     date and place) are merged rather than duplicated — their details are
     combined.  Both events are kept if they contradict each other or if
-    something else still refers to the loser's event.  A backup is saved so
+    something else still refers to the loser's event.  The loser's names are
+    kept: details of an equal primary name are combined, other names become
+    alternate names.  A backup is saved so
     the merge can be undone with split_person.
 
     Set dry_run=True (default) to preview changes without writing.

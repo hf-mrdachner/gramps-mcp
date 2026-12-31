@@ -383,7 +383,7 @@ class TestEventIndex:
 
 
 def test_plain_handles_and_nested_rows():
-    """Handle lists stay as before; dropped data leaves no rows behind."""
+    """Handle lists stay as before; the rows are those of the merged data."""
     loser_name = _person("h_l", "I_L", "Hans", "Mueller", 1, [])["primary_name"]
     conn = _make_db(
         {"note_list": ["n1"], "tag_list": ["t1"]},
@@ -393,7 +393,6 @@ def test_plain_handles_and_nested_rows():
             "tag_list": ["t1", "t2"],
             "family_list": ["f1"],
             "parent_family_list": ["f2"],
-            # Reason: an equal name is not added, so its note is not the winner's
             "primary_name": {**loser_name, "note_list": ["n_name"]},
         },
     )
@@ -403,6 +402,7 @@ def test_plain_handles_and_nested_rows():
         "+1 tag_list",
         "+1 family_list",
         "+1 parent_family_list",
+        "primary_name: +1 note_list",
     ]
     merged = _winner_json(conn)
     assert merged["note_list"] == ["n1", "n2"]

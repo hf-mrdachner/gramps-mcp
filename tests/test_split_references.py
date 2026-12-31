@@ -164,12 +164,8 @@ class TestRestoredPerson:
         split_person(conn, "I_W", backup)
 
         assert _rows(conn, "h_l") == ALL_REFERENCES
-        # The names differ, so the winner got every reference of the loser,
-        # except those of the loser's alternate names, which merge drops.
-        assert _rows(conn, "h_w") == ALL_REFERENCES - {
-            ("Note", "n_alt"),
-            ("Citation", "c_alt"),
-        }
+        # The merge drops nothing, so the winner got every reference of the loser.
+        assert _rows(conn, "h_w") == ALL_REFERENCES
 
     def test_repeated_handle_gives_one_row(self, backup):
         """A note used in two places is one row, as in Gramps."""
@@ -227,20 +223,23 @@ class TestWinner:
     """The winner keeps exactly the rows its current JSON justifies."""
 
     def test_moved_rows_without_justification_are_removed(self, backup):
-        """Merge drops the loser's equal name, so its note is not the winner's."""
+        """A row of the loser that no JSON asks for does not stay on the winner."""
         loser = _loser(note_list=["n1"])
         loser["primary_name"]["note_list"] = ["n_name"]
         conn = _make_db(
             _winner(citation_list=["c_w"]),
             loser,
             {("Citation", "c_w")},
-            {("Note", "n1"), ("Note", "n_name")},
+            {("Note", "n1"), ("Note", "n_name"), ("Note", "n_stale")},
         )
+        expected = {("Citation", "c_w"), ("Note", "n1"), ("Note", "n_name")}
         _merge(conn, backup)
+        # Reason: the split rebuilds the rows, too, and would hide stale ones.
+        assert _rows(conn, "h_w") == expected
 
         split_person(conn, "I_W", backup)
 
-        assert _rows(conn, "h_w") == {("Citation", "c_w"), ("Note", "n1")}
+        assert _rows(conn, "h_w") == expected
         assert _rows(conn, "h_l") == {("Note", "n1"), ("Note", "n_name")}
 
     def test_winner_edited_between_merge_and_split(self, backup):

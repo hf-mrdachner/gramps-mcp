@@ -27,7 +27,6 @@ both from MCP tools and standalone scripts.
 import json
 import sqlite3
 import time
-from copy import deepcopy
 from typing import Dict, List, Optional, Set, Tuple, Union
 
 from ..privacy import LocalPrivacy
@@ -46,7 +45,8 @@ from .events import (
     restore_events,
     with_replaced_events,
 )
-from .names import name_is_covered
+from .names import merge_names
+from .names import primary_surname as _primary_surname
 from .references import rebuild_person_references
 
 
@@ -57,20 +57,6 @@ class SelfMergeError(ValueError):
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-def _primary_surname(primary_name: dict) -> str:
-    """
-    Extract the first surname from a Gramps primary_name dict.
-
-    Args:
-        primary_name: Gramps Name dict with surname_list.
-
-    Returns:
-        Surname string, or empty string if absent.
-    """
-    surname_list = primary_name.get("surname_list", [])
-    return surname_list[0].get("surname", "") if surname_list else ""
-
 
 def _item_key(item: Union[dict, str]) -> str:
     """
@@ -176,24 +162,7 @@ def merge_persons(
         if f == "event_ref_list":
             event_positions = positions
 
-    loser_name = lp["primary_name"]
-    winner_name = wp["primary_name"]
-    loser_first = loser_name["first_name"].strip().lower()
-    winner_first = winner_name["first_name"].strip().lower()
-    loser_surname = _primary_surname(loser_name).strip().lower()
-    winner_surname = _primary_surname(winner_name).strip().lower()
-    names_differ = loser_first != winner_first or loser_surname != winner_surname
-    # Reason: the winner may already have the name, e.g. from an earlier merge
-    # that was undone with split_person, which leaves the winner unchanged.
-    already_stored = any(
-        name_is_covered(loser_name, n) for n in get_list(wp, "alternate_names")
-    )
-    if names_differ and not already_stored:
-        alt = deepcopy(loser_name)
-        alt["type"] = {"_class": "NameType", "value": 2, "string": ""}
-        append_to_list(wp, "alternate_names", alt)
-        changes.append("added alternate name")
-
+    changes.extend(merge_names(wp, lp))
     changes.extend(merge_event_indices(wp, lp, event_positions))
 
     wp["change"] = int(time.time())
@@ -249,7 +218,7 @@ def _commit_merge(
     conn.execute(
         "UPDATE person SET json_data=?, given_name=?, surname=? WHERE handle=?",
         (json.dumps(wp, ensure_ascii=False),
-         wp["primary_name"]["first_name"],
+         wp["primary_name"].get("first_name") or "",
          _primary_surname(wp["primary_name"]),
          winner_handle),
     )
