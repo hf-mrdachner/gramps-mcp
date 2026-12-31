@@ -63,11 +63,11 @@ def write_client():
 
 def _add_citation(conn, handle: str, gramps_id: str, source_handle: str, page: str):
     """Insert an extra citation into the DB."""
-    from gramps_mcp._gramps_sqlite import _denorm_date
+    from gramps_mcp._gramps_objects import complete_object
     data = {
         "_class": "Citation", "handle": handle, "gramps_id": gramps_id,
         "page": page, "confidence": 2, "source_handle": source_handle,
-        "date": _denorm_date({}),
+        "date": complete_object("Date", {}),
         "note_list": [], "media_list": [], "attribute_list": [],
         "tag_list": [], "change": 0, "private": False,
     }
@@ -713,7 +713,7 @@ def _add_loser_family(conn, handle: str, gramps_id: str,
                       father_handle: str = "", mother_handle: str = "",
                       child_handles: list = None, event_handles: list = None):
     """Insert a second (loser) family into the DB for merge tests."""
-    from gramps_mcp._gramps_sqlite import _denorm_date
+    from gramps_mcp._gramps_objects import complete_object
 
     def _cref(h):
         return {"_class": "ChildRef", "ref": h,

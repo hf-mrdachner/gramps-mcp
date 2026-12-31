@@ -57,7 +57,13 @@ class PlaceSaveParams(BaseModel):
         None, description="Place name object with 'value' field"
     )
     code: Optional[str] = Field(None, description="Place code")
-    alt_loc: Optional[List[dict]] = Field(None, description="Alternative locations")
+    alt_loc: Optional[List[dict]] = Field(
+        None,
+        description=(
+            "Alternative locations: objects with any of the texts street, locality, "
+            "city, county, state, country, postal, phone, parish"
+        ),
+    )
     place_type: str = Field(..., description="Place type")
     placeref_list: Optional[List[dict]] = Field(
         None, description="List of place references"

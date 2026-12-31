@@ -59,14 +59,26 @@ class FamilySaveParams(BaseModel):
         description="List of child Gramps IDs (e.g. ['I0003']). Alternative to child_handles.",
     )
     event_ref_list: Optional[List[dict]] = Field(
-        None, description="List of event references"
+        None,
+        description=(
+            "List of event references: {'ref': event handle, 'role': name}. "
+            "The role is 'Family' if omitted"
+        ),
     )
     note_list: Optional[List[str]] = Field(None, description="List of note handles")
     urls: Optional[List[dict]] = Field(
-        None, description="List of URLs associated with the family"
+        None,
+        description=(
+            "Not shown by Gramps Desktop, whose families have no URLs. Use a note "
+            "or the URLs of a person instead"
+        ),
     )
     media_list: Optional[List[dict]] = Field(
-        None, description="List of media references"
+        None,
+        description=(
+            "List of media references: {'ref': media handle}, optional 'rect', "
+            "'citation_list', 'note_list', 'attribute_list'"
+        ),
     )
 
 

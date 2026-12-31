@@ -40,6 +40,10 @@ class EventReference(BaseModel):
     ref: str = Field(..., description="The handle of the event referenced")
     role: str = Field(..., description="Role of the person in the event")
 
+    # Reason: a reference can also hold citation_list, note_list, attribute_list
+    # and private, which must not get lost.
+    model_config = {"extra": "allow"}
+
 
 class PersonData(BaseDataModel):
     """Model for creating or updating a person in Gramps API."""

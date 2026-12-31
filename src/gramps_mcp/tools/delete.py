@@ -15,7 +15,8 @@ from mcp.types import TextContent
 
 from gramps_mcp._gramps_references import delete_references
 from gramps_mcp._gramps_rows import update_row
-from gramps_mcp._gramps_sqlite import _TABLE, _TYPE_MAPS
+from gramps_mcp._gramps_sqlite import _TABLE
+from gramps_mcp._gramps_types import EVENT_TYPE
 from gramps_mcp.client import GrampsAPIError
 from gramps_mcp.privacy import LIVING, LocalPrivacy, is_privacy_mode
 from .search_basic import with_client
@@ -24,7 +25,7 @@ from .search_basic import with_client
 # EventType int → display string (for labels)
 # ---------------------------------------------------------------------------
 
-_EVENT_TYPE_STR: Dict[int, str] = _TYPE_MAPS.get("EventType", {})
+_EVENT_TYPE_STR: Dict[int, str] = EVENT_TYPE
 
 # ---------------------------------------------------------------------------
 # Data structures

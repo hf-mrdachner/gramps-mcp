@@ -157,10 +157,19 @@ class BaseDataModel(BaseModel):
         None, description="List of handles for notes"
     )
     media_list: Optional[List[Dict[str, Any]]] = Field(
-        None, description="List of references to media"
+        None,
+        description=(
+            "List of media references: {'ref': media handle}, optional 'rect', "
+            "'citation_list', 'note_list', 'attribute_list'"
+        ),
     )
     attribute_list: Optional[List[Dict[str, Any]]] = Field(
-        None, description="List of attributes"
+        None,
+        description=(
+            "List of attributes: {'type': name such as 'Occupation' or any own "
+            "text, 'value': text}. Without a type Gramps' default applies "
+            "('Identification Number', on sources and citations 'Unknown')"
+        ),
     )
     tag_list: Optional[List[str]] = Field(None, description="List of handles to tags")
     private: Optional[bool] = Field(None, description="Whether the object is private")

@@ -12,7 +12,8 @@ import pytest
 from pydantic import ValidationError
 
 from conftest_sqlite import _make_in_memory_db
-from gramps_mcp._gramps_sqlite import GrampsSqliteDB, _build_gramps_json, _denorm_date
+from gramps_mcp._gramps_objects import complete_object
+from gramps_mcp._gramps_sqlite import GrampsSqliteDB, _build_gramps_json
 from gramps_mcp.models.api_calls import ApiCalls
 from gramps_mcp.models.parameters.place_params import PlaceSaveParams
 from gramps_mcp.sqlite_client import GrampsSqliteClient
@@ -87,10 +88,10 @@ class TestUrlJson:
         assert "description" not in result["urls"][0]
 
     def test_url_int_type_becomes_url_type_obj(self):
-        result = _build_place({"urls": [{"path": "https://x.com", "desc": "X", "type": 0}]})
+        result = _build_place({"urls": [{"path": "https://x.com", "desc": "X", "type": 2}]})
         url_type = result["urls"][0]["type"]
         assert url_type["_class"] == "UrlType"
-        assert url_type["value"] == 0
+        assert url_type["value"] == 2
 
     def test_url_string_type_becomes_url_type_obj(self):
         result = _build_place({"urls": [{"path": "https://x.com", "desc": "X", "type": "Unknown"}]})
@@ -240,9 +241,9 @@ class TestAltNameDateText:
 
     def test_already_denormalised_date_is_unchanged(self):
         date = {"dateval": [0, 0, 1700, False], "text": "um 1700", "calendar": 1}
-        once = _denorm_date(date)
+        once = complete_object("Date", date)
         assert once["text"] == "um 1700"
-        assert _denorm_date(once) == once
+        assert complete_object("Date", once) == once
 
 
 class TestAltNamesRoundTrip:

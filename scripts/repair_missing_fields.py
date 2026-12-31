@@ -1,19 +1,18 @@
 """
-Repair script: backfill missing required fields in Gramps SQLite objects.
+Repair script: complete Gramps SQLite objects that Gramps cannot load.
 
-Objects stored without fields that Gramps always expects (e.g. ``attribute_list``,
-``date``) cause Gramps' DB-check tool and the Citations view to crash with a
-``KeyError`` in ``cleanup_empty_objects``.
+Gramps rebuilds an object from exactly the keys that are stored. One object with
+a missing field or class makes it fail for the whole table, e.g. in "Rebuild
+Reference Maps" or the Citations view.
 
 Strategy
 --------
-* **Top-level fields** — compared against ``_empty_gramps_json`` templates (our
-  canonical Gramps JSON format).  Any key present in the template but absent
-  from the stored object is back-filled with the template's default value.
-  ``handle``, ``gramps_id``, ``change``, and ``_class`` are never overwritten.
-
-* **Sub-object fields** — EventRef, MediaRef, ChildRef, PersonRef, Address,
-  LdsOrd, RepoRef, Attribute — ensured to have their required keys.
+* **Objects** - every object is completed at every nesting level with the same
+  code that writes new objects: missing fields, classes and types get the
+  defaults of Gramps, a plain string becomes the object it stands for, and
+  attributes of sources and citations get their own class.  Values that are
+  stored are kept.  An object that is already complete is not touched, and one
+  that holds something Gramps does not know is reported.
 
 * **Reference table** — the rows Gramps reads backlinks from are compared with
   the JSON of each object, and rows of deleted objects are removed, because they
@@ -29,327 +28,35 @@ Usage:
 import argparse
 import json
 import sqlite3
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
-# Import canonical templates and sub-object denormalisers from the package.
+from gramps_mcp._gramps_objects import complete_object, find_unloadable
 from gramps_mcp._gramps_references import repair_references
-from gramps_mcp._gramps_sqlite import _denorm_date, _empty_gramps_json, _secondaries
-
-
-# ---------------------------------------------------------------------------
-# Top-level repair via template comparison
-# ---------------------------------------------------------------------------
-
-# Fields that are managed by the DB row itself; never add via template.
-_SKIP_KEYS = {"handle", "gramps_id", "change", "_class"}
-
-# Pre-build templates once (they contain _denorm_date calls etc.)
-# NOTE: place is intentionally excluded — Gramps Desktop omits most empty
-# fields from place json_data; only targeted fixes are applied to places.
-_TEMPLATES: Dict[str, Dict] = {
-    t: _empty_gramps_json(t)
-    for t in ("person", "family", "event", "citation", "source", "media")
-}
-
-_EMPTY_DATE = _denorm_date({})
-
-
-def repair_top_level(obj_type: str, data: Dict) -> bool:
-    """
-    Backfill any top-level field that is in the template but absent in data.
-
-    Returns True if any field was added.
-    """
-    template = _TEMPLATES.get(obj_type)
-    if not template:
-        return False
-    changed = False
-    for key, default in template.items():
-        if key in _SKIP_KEYS:
-            continue
-        if key not in data:
-            data[key] = default
-            changed = True
-    return changed
-
-
-# ---------------------------------------------------------------------------
-# Sub-object repair  (setdefault only — never overwrites existing values)
-# ---------------------------------------------------------------------------
-
-def _fix_event_ref(eref: Any) -> bool:
-    if not isinstance(eref, dict):
-        return False
-    changed = False
-    for key, default in [
-        ("_class", "EventRef"),
-        ("private", False),
-        ("note_list", []),
-        ("citation_list", []),
-        ("attribute_list", []),
-    ]:
-        if key not in eref:
-            eref[key] = default
-            changed = True
-    return changed
-
-
-def _fix_media_ref(mref: Any) -> bool:
-    if not isinstance(mref, dict):
-        return False
-    changed = False
-    for key, default in [
-        ("_class", "MediaRef"),
-        ("private", False),
-        ("note_list", []),
-        ("attribute_list", []),
-        ("citation_list", []),
-        ("rect", None),
-    ]:
-        if key not in mref:
-            mref[key] = default
-            changed = True
-    return changed
-
-
-def _fix_child_ref(cref: Any) -> bool:
-    if not isinstance(cref, dict):
-        return False
-    changed = False
-    for key, default in [
-        ("_class", "ChildRef"),
-        ("private", False),
-        ("note_list", []),
-        ("citation_list", []),
-    ]:
-        if key not in cref:
-            cref[key] = default
-            changed = True
-    return changed
-
-
-def _fix_person_ref(pref: Any) -> bool:
-    if not isinstance(pref, dict):
-        return False
-    changed = False
-    for key, default in [
-        ("_class", "PersonRef"),
-        ("private", False),
-        ("rel", ""),
-        ("note_list", []),
-        ("attribute_list", []),
-        ("citation_list", []),
-    ]:
-        if key not in pref:
-            pref[key] = default
-            changed = True
-    return changed
-
-
-def _fix_address(addr: Any) -> bool:
-    if not isinstance(addr, dict):
-        return False
-    changed = False
-    for key, default in [
-        ("_class", "Address"),
-        ("private", False),
-        ("note_list", []),
-        ("citation_list", []),
-    ]:
-        if key not in addr:
-            addr[key] = default
-            changed = True
-    return changed
-
-
-def _fix_lds_ord(ord_: Any) -> bool:
-    if not isinstance(ord_, dict):
-        return False
-    changed = False
-    for key, default in [
-        ("_class", "LdsOrd"),
-        ("private", False),
-        ("note_list", []),
-        ("citation_list", []),
-    ]:
-        if key not in ord_:
-            ord_[key] = default
-            changed = True
-    return changed
-
-
-def _fix_repo_ref(rref: Any) -> bool:
-    if not isinstance(rref, dict):
-        return False
-    changed = False
-    for key, default in [
-        ("_class", "RepoRef"),
-        ("private", False),
-        ("note_list", []),
-    ]:
-        if key not in rref:
-            rref[key] = default
-            changed = True
-    return changed
-
-
-def _fix_place_name(name: Any) -> Tuple[bool, Any]:
-    """
-    Ensure a PlaceName entry is a proper dict, not a plain string.
-
-    Returns (changed, corrected_value).
-    """
-    if isinstance(name, str):
-        return True, {
-            "_class": "PlaceName", "value": name,
-            "date": _EMPTY_DATE, "lang": "",
-        }
-    if isinstance(name, dict):
-        changed = False
-        for key, default in [
-            ("_class", "PlaceName"), ("value", ""), ("lang", ""), ("date", _EMPTY_DATE),
-        ]:
-            if key not in name:
-                name[key] = default
-                changed = True
-        return changed, name
-    return False, name
-
-
-def _fix_attribute(attr: Any) -> bool:
-    if not isinstance(attr, dict):
-        return False
-    changed = False
-    for key, default in [
-        ("_class", "Attribute"),
-        ("private", False),
-        ("note_list", []),
-        ("citation_list", []),
-    ]:
-        if key not in attr:
-            attr[key] = default
-            changed = True
-    return changed
-
-
-def _fix_list(lst: List, fix_fn) -> bool:
-    changed = False
-    for item in (lst or []):
-        if fix_fn(item):
-            changed = True
-    return changed
-
-
-def _fix_date_dict(d: Any) -> bool:
-    """
-    Ensure a Gramps Date dict's dateval has at least 4 elements.
-
-    Gramps _display_gregorian accesses dateval[2] (year) and dateval[3]
-    (slash_year), causing IndexError if the list is shorter.
-    """
-    if not isinstance(d, dict):
-        return False
-    dv = d.get("dateval")
-    if not isinstance(dv, list) or len(dv) >= 4:
-        return False
-    while len(dv) < 3:
-        dv.append(0)
-    dv.append(False)  # slot 3 is slash_year (bool)
-    d["dateval"] = dv
-    return True
-
-
-def _fix_all_dates(obj: Any) -> bool:
-    """
-    Recursively walk any JSON structure and fix Date dicts with short dateval.
-
-    Covers date fields at any nesting depth (top-level, inside address_list,
-    lds_ord_list, primary_name, etc.).
-    """
-    if isinstance(obj, dict):
-        changed = False
-        if obj.get("_class") == "Date":
-            changed |= _fix_date_dict(obj)
-        for v in obj.values():
-            changed |= _fix_all_dates(v)
-        return changed
-    if isinstance(obj, list):
-        changed = False
-        for item in obj:
-            changed |= _fix_all_dates(item)
-        return changed
-    return False
-
+from gramps_mcp._gramps_schema import OBJECT_CLASS
+from gramps_mcp._gramps_sqlite import _secondaries
 
 # ---------------------------------------------------------------------------
 # Per-table repair
 # ---------------------------------------------------------------------------
 
+
 def repair_object(obj_type: str, data: Dict) -> bool:
     """
-    Apply all repairs to a single raw Gramps JSON dict.
+    Complete a single raw Gramps JSON dict in place, at every nesting level.
 
-    Returns True if any field was added.
+    Args:
+        obj_type: Table of the object, e.g. "person".
+        data: Gramps JSON of the object.
+
+    Returns:
+        True if anything was missing or had the wrong form.
     """
-    changed = repair_top_level(obj_type, data)
-
-    # Fix any Date dict with dateval shorter than the required 4 elements.
-    changed |= _fix_all_dates(data)
-
-    # Sub-object repairs (fields must exist after top-level repair populates lists)
-    changed |= _fix_list(data.get("event_ref_list", []), _fix_event_ref)
-    changed |= _fix_list(data.get("media_list", []), _fix_media_ref)
-    changed |= _fix_list(data.get("child_ref_list", []), _fix_child_ref)
-    changed |= _fix_list(data.get("person_ref_list", []), _fix_person_ref)
-    changed |= _fix_list(data.get("address_list", []), _fix_address)
-    changed |= _fix_list(data.get("lds_ord_list", []), _fix_lds_ord)
-    changed |= _fix_list(data.get("reporef_list", []), _fix_repo_ref)
-    changed |= _fix_list(data.get("attribute_list", []), _fix_attribute)
-
-    # Repository: type must be RepositoryType dict, not a plain string
-    if obj_type == "repository":
-        repo_type = data.get("type")
-        if isinstance(repo_type, str):
-            data["type"] = {"_class": "RepositoryType", "value": 0, "string": repo_type}
-            changed = True
-
-    # Note: StyledText.tags required by Gramps deserializer; type must be NoteType dict
-    if obj_type == "note":
-        text = data.get("text")
-        if isinstance(text, dict):
-            note_changed = False
-            if "tags" not in text:
-                text["tags"] = []
-                note_changed = True
-            if "_class" not in text:
-                text["_class"] = "StyledText"
-                note_changed = True
-            if note_changed:
-                changed = True
-        # type stored as plain string by old code → convert to NoteType dict
-        note_type = data.get("type")
-        if isinstance(note_type, str):
-            data["type"] = {"_class": "NoteType", "value": 1, "string": note_type}
-            changed = True
-
-    # Place: primary name and alt_names must be full PlaceName dicts with date
-    if obj_type == "place":
-        primary = data.get("name")
-        if primary is not None:
-            name_changed, fixed_name = _fix_place_name(primary)
-            if name_changed:
-                data["name"] = fixed_name
-                changed = True
-        if data.get("alt_names"):
-            new_alt = []
-            for entry in data["alt_names"]:
-                item_changed, fixed = _fix_place_name(entry)
-                new_alt.append(fixed)
-                if item_changed:
-                    changed = True
-            data["alt_names"] = new_alt
-
-    return changed
+    completed = complete_object(OBJECT_CLASS[obj_type], data, strict=False)
+    if completed == data:
+        return False
+    data.clear()
+    data.update(completed)
+    return True
 
 
 _TABLES = ["person", "family", "event", "citation", "source", "media", "place", "note", "repository"]
@@ -393,7 +100,10 @@ def repair_table(
         data = _load_object(table, handle, row[1])
         if data is None:
             continue
-        if repair_object(table, data):
+        changed = repair_object(table, data)
+        for path in find_unloadable(data):
+            print(f"  WARN: {table}/{handle}: Gramps cannot load {path}")
+        if changed:
             fixed += 1
             if not dry_run:
                 conn.execute(

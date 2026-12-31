@@ -37,101 +37,14 @@ import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
 from ._gramps_db import GrampsXmlDB
+from ._gramps_objects import complete_field, complete_object, new_object
 from ._gramps_references import delete_references, write_references
+from ._gramps_schema import ANY, LISTS_BY_NAME, OBJECT_CLASS, SCHEMAS, Field
+from ._gramps_types import EVENT_TYPE, TYPE_MAPS, type_name
 from ._privacy_local import LocalPrivacy
 from .client import GrampsAPIError
 
 logger = logging.getLogger(__name__)
-
-# ---------------------------------------------------------------------------
-# Type maps  (value → display string)
-# ---------------------------------------------------------------------------
-
-EVENT_TYPE: Dict[int, str] = {
-    -1: "Unknown", 0: "Custom",
-    1: "Marriage", 2: "Marriage Settlement", 3: "Marriage License",
-    4: "Marriage Contract", 5: "Marriage Banns", 6: "Engagement",
-    7: "Divorce", 8: "Divorce Filing", 9: "Annulment",
-    10: "Alternate Marriage", 11: "Adopted", 12: "Birth", 13: "Death",
-    14: "Adult Christening", 15: "Baptism", 16: "Bar Mitzvah",
-    17: "Bat Mitzvah", 18: "Blessing", 19: "Burial", 20: "Cause Of Death",
-    21: "Census", 22: "Christening", 23: "Confirmation", 24: "Cremation",
-    25: "Degree", 26: "Education", 27: "Elected", 28: "Emigration",
-    29: "First Communion", 30: "Immigration", 31: "Graduation",
-    32: "Medical Information", 33: "Military Service", 34: "Naturalization",
-    35: "Nobility Title", 36: "Number of Marriages", 37: "Occupation",
-    38: "Ordination", 39: "Probate", 40: "Property", 41: "Religion",
-    42: "Residence", 43: "Retirement", 44: "Will", 45: "Stillbirth",
-}
-FAMILY_REL_TYPE: Dict[int, str] = {
-    0: "Married", 1: "Unmarried", 2: "Civil Union", 3: "Unknown", 4: "Custom",
-}
-EVENT_ROLE_TYPE: Dict[int, str] = {
-    -1: "Unknown", 0: "Custom", 1: "Primary", 2: "Clergy", 3: "Celebrant",
-    4: "Aide", 5: "Bride", 6: "Groom", 7: "Witness", 8: "Family",
-    9: "Informant", 10: "Godparent", 11: "Father", 12: "Mother",
-    13: "Parent", 14: "Child", 15: "Multiple birth", 16: "Friend",
-    17: "Neighbor", 18: "Officiator",
-}
-CHILD_REF_TYPE: Dict[int, str] = {
-    0: "None", 1: "Birth", 2: "Adopted", 3: "Stepchild",
-    4: "Sponsored", 5: "Foster", 6: "Unknown", 7: "Custom",
-}
-NAME_TYPE: Dict[int, str] = {
-    -1: "Unknown", 0: "Custom", 1: "Also Known As",
-    2: "Birth Name", 3: "Married Name",
-}
-PLACE_TYPE: Dict[int, str] = {
-    -1: "Unknown", 0: "Custom", 1: "Country", 2: "State", 3: "County",
-    4: "City", 5: "Parish", 6: "Locality", 7: "Street", 8: "Province",
-    9: "Region", 10: "Department", 11: "Neighborhood", 12: "District",
-    13: "Borough", 14: "Municipality", 15: "Town", 16: "Village",
-    17: "Hamlet", 18: "Farm", 19: "Building", 20: "Number",
-}
-NOTE_TYPE: Dict[int, str] = {
-    -1: "Unknown", 0: "Custom", 1: "General", 2: "Research", 3: "Transcript",
-    4: "Person Note", 5: "Attribute Note", 6: "Address Note",
-    7: "Association Note", 8: "LDS Note", 9: "Source Note",
-    10: "Source Reference Note", 11: "Citation Note", 12: "Event Note",
-    13: "Event Reference Note", 14: "Place Note", 15: "Repository Note",
-    16: "Repository Reference Note", 17: "Media Note",
-    18: "Media Reference Note", 19: "Child Reference Note",
-    20: "Family Note", 21: "HTML code",
-}
-REPOSITORY_TYPE: Dict[int, str] = {
-    -1: "Unknown", 0: "Custom", 1: "Library", 2: "Cemetery", 3: "Church",
-    4: "National Archive", 5: "Regional Archive", 6: "Institutional Archive",
-    7: "Specialty Archive", 8: "Published Work", 9: "Personal Collection",
-    10: "Computer Format", 11: "Audio/Video", 12: "Collection",
-    13: "Miscellaneous",
-}
-URL_TYPE: Dict[int, str] = {
-    -1: "Unknown", 0: "Custom", 1: "E-mail", 2: "Web Home",
-    3: "Web Search", 4: "FTP",
-}
-
-_TYPE_MAPS: Dict[str, Dict[int, str]] = {
-    "EventType": EVENT_TYPE,
-    "FamilyRelType": FAMILY_REL_TYPE,
-    "EventRoleType": EVENT_ROLE_TYPE,
-    "ChildRefType": CHILD_REF_TYPE,
-    "NameType": NAME_TYPE,
-    "PlaceType": PLACE_TYPE,
-    "NoteType": NOTE_TYPE,
-    "RepositoryType": REPOSITORY_TYPE,
-    "UrlType": URL_TYPE,
-    "NameOriginType": {},
-}
-# Custom sentinel value per type class (used when string field is non-empty)
-_CUSTOM: Dict[str, int] = {
-    "EventType": 0, "FamilyRelType": 4, "EventRoleType": 0,
-    "ChildRefType": 7, "NameType": 0, "PlaceType": 0,
-    "NoteType": 0, "RepositoryType": 0, "UrlType": 0, "NameOriginType": 0,
-}
-# Reverse maps: display string → int value
-_REV_TYPE_MAPS: Dict[str, Dict[str, int]] = {
-    cls: {v: k for k, v in m.items()} for cls, m in _TYPE_MAPS.items()
-}
 
 # Table name and ID prefix per object type
 _TABLE: Dict[str, str] = {
@@ -149,18 +62,6 @@ _ID_PREFIX: Dict[str, str] = {
 # ---------------------------------------------------------------------------
 # Normalisation  (Gramps JSON → our dict format)
 # ---------------------------------------------------------------------------
-
-
-def _type_str(obj: Any) -> str:
-    """Convert a typed Gramps JSON object to a plain string."""
-    if not isinstance(obj, dict):
-        return str(obj) if obj is not None else ""
-    cls = obj.get("_class", "")
-    string = obj.get("string", "")
-    if string:
-        return string
-    value = obj.get("value", -1)
-    return _TYPE_MAPS.get(cls, {}).get(value, f"Unknown({value})")
 
 
 def _normalize(obj: Any) -> Any:
@@ -184,8 +85,8 @@ def _normalize(obj: Any) -> Any:
 
     cls = obj.get("_class", "")
 
-    if cls in _TYPE_MAPS:
-        return _type_str(obj)
+    if cls in TYPE_MAPS:
+        return type_name(obj)
 
     if cls == "Date":
         return {
@@ -237,75 +138,6 @@ _NORMALISE: Dict[str, Any] = {
     "family": _normalize_family,
     "place": _normalize_place,
 }
-
-# ---------------------------------------------------------------------------
-# Denormalisation  (our dict format → Gramps JSON)
-# ---------------------------------------------------------------------------
-
-
-def _denorm_type(value: str, cls: str) -> Dict:
-    """
-    Convert a plain type string back to a Gramps typed object.
-
-    Args:
-        value: Display string, e.g. ``"Birth"``.
-        cls:   Gramps class name, e.g. ``"EventType"``.
-
-    Returns:
-        Dict like ``{"_class": "EventType", "value": 12, "string": ""}``.
-    """
-    rev = _REV_TYPE_MAPS.get(cls, {})
-    custom = _CUSTOM.get(cls, 0)
-    num = rev.get(value, custom)
-    return {"_class": cls, "value": num, "string": value if num == custom else ""}
-
-
-def _denorm_date(d: Any) -> Dict:
-    """
-    Convert our date dict back to Gramps JSON date format.
-
-    Args:
-        d: Our date dict with ``dateval``, ``modifier``, ``quality``, ``string``.
-
-    Returns:
-        Gramps JSON date dict with ``_class`` and ``text`` key.
-    """
-    _empty_dateval = [0, 0, 0, False]
-    _RANGE_OR_SPAN = (4, 5)
-
-    def _safe_dateval(raw: Any, modifier: int) -> list:
-        # Gramps _display_gregorian accesses dateval[2] and dateval[3].
-        # Pad any short list to the minimum 4 elements [day, month, year, slash].
-        dv = list(raw) if isinstance(raw, (list, tuple)) and raw else list(_empty_dateval)
-        while len(dv) < 3:
-            dv.append(0)
-        if len(dv) == 3:
-            dv.append(False)
-        # MOD_RANGE/MOD_SPAN require 8 elements (start + stop date); Gramps'
-        # own get_stop_date()/get_iso_date() crash on a short tuple, so pad
-        # a missing stop half with an "unknown" date rather than truncating.
-        if modifier in _RANGE_OR_SPAN and len(dv) < 8:
-            dv = (dv + list(_empty_dateval))[:8]
-        return dv
-
-    if not isinstance(d, dict):
-        return {"_class": "Date", "calendar": 0, "modifier": 0, "quality": 0,
-                "dateval": list(_empty_dateval), "text": "", "sortval": 0, "newyear": 0, "format": None}
-    modifier = d.get("modifier", 0)
-    return {
-        "_class": "Date",
-        "calendar": d.get("calendar", 0),
-        "modifier": modifier,
-        "quality": d.get("quality", 0),
-        "dateval": _safe_dateval(d.get("dateval"), modifier),
-        # Reason: callers use "string", but stored Gramps JSON uses "text". Reading only
-        # "string" blanked the text whenever an already-denormalised date passed through.
-        "text": d.get("string") or d.get("text", ""),
-        "sortval": d.get("sortval", 0),
-        "newyear": d.get("newyear", 0),
-        "format": d.get("format"),
-    }
-
 
 # ---------------------------------------------------------------------------
 # LazyDict — on-demand SQLite proxy replacing the full in-memory dicts
@@ -901,28 +733,19 @@ def _build_gramps_json(obj_type: str, obj: Dict, existing: Optional[Dict]) -> Di
     Returns:
         Gramps-format JSON dict ready for ``json.dumps``.
     """
-    base = existing.copy() if existing else _empty_gramps_json(obj_type)
+    base = existing.copy() if existing else new_object(obj_type)
     _merge_into(base, obj, obj_type)
+    if obj_type in OBJECT_CLASS:
+        # Reason: one incomplete object makes Gramps fail for the whole table, so
+        # a record stored by an earlier version is completed with every write.
+        base = complete_object(OBJECT_CLASS[obj_type], base, strict=False)
     base["handle"] = obj["handle"]
     base["gramps_id"] = obj.get("gramps_id", base.get("gramps_id", ""))
     base["change"] = obj.get("change", int(time.time()))
-    base["private"] = bool(obj.get("private", False))
+    private = obj.get("private")
+    # Reason: a caller that does not mention privacy must not publish a record.
+    base["private"] = bool(base.get("private") if private is None else private)
     return base
-
-
-def _denorm_event_ref(eref: Any) -> Any:
-    """Denormalise a single event-ref dict back to Gramps JSON format."""
-    if not isinstance(eref, dict):
-        return eref
-    result = dict(eref)
-    result.setdefault("_class", "EventRef")
-    if isinstance(result.get("role"), str):
-        result["role"] = _denorm_type(result["role"], "EventRoleType")
-    result.setdefault("note_list", [])
-    result.setdefault("citation_list", [])
-    result.setdefault("attribute_list", [])
-    result.setdefault("private", False)
-    return result
 
 
 def _compute_birth_death_indices(conn: Any, event_ref_list: List[Dict]) -> Tuple[int, int]:
@@ -1122,375 +945,112 @@ def _update_family_child_ref_list(
             _write_linked(conn, "family", family_handle, family_data)
 
 
-def _denorm_child_ref(cref: Any) -> Any:
-    """Denormalise a single child-ref dict back to Gramps JSON format."""
-    if not isinstance(cref, dict):
-        return cref
-    result = dict(cref)
-    result.setdefault("_class", "ChildRef")
-    if isinstance(result.get("frel"), str):
-        result["frel"] = _denorm_type(result["frel"], "ChildRefType")
-    result.setdefault("frel", {"_class": "ChildRefType", "value": 1, "string": ""})
-    if isinstance(result.get("mrel"), str):
-        result["mrel"] = _denorm_type(result["mrel"], "ChildRefType")
-    result.setdefault("mrel", {"_class": "ChildRefType", "value": 1, "string": ""})
-    result.setdefault("private", False)
-    result.setdefault("citation_list", [])
-    result.setdefault("note_list", [])
-    return result
-
-
-def _denorm_place_ref(ref: Any) -> Any:
-    """Denormalise a single place-ref dict back to Gramps JSON format."""
-    if not isinstance(ref, dict):
-        return ref
-    result = dict(ref)
-    result["_class"] = "PlaceRef"
-    result["date"] = _denorm_date(result.get("date", {}))
-    return result
-
-
-def _denorm_url_type(url_type: Any) -> Dict:
+def _convert_known(field: Field, value: Any, stored: Any, path: str) -> Any:
     """
-    Convert the type of a URL to a complete Gramps UrlType object.
+    Convert a value from a caller, and keep what already is in the database.
 
     Args:
-        url_type: Type name, numeric code, typed dict (with or without
-            ``_class``), or an empty value if the caller gave no type.
+        field: Description of the key.
+        value: The value in the normalised form a caller reads.
+        stored: Gramps JSON stored under this key, or None.
+        path: Where the value belongs, for the error message.
 
     Returns:
-        Dict like ``{"_class": "UrlType", "value": 2, "string": ""}``.
+        Gramps JSON. An object that equals a stored one after normalisation is
+        taken from there, because the normalised form does not tell everything.
+
+    Raises:
+        GrampsAPIError: If the value cannot be stored.
     """
-    if isinstance(url_type, dict):
-        if "value" in url_type:
-            return {"string": "", **url_type, "_class": "UrlType"}
-        url_type = url_type.get("string")
-    if isinstance(url_type, int):
-        return {"_class": "UrlType", "value": url_type, "string": ""}
-    # Reason: "Unknown" is the Gramps default. An empty name would otherwise
-    # become a custom type without a label.
-    return _denorm_type(url_type or "Unknown", "UrlType")
+    if stored is not None and _normalize(stored) == value:
+        return complete_field(field, stored, path, strict=False)
+    if field.kind != "objects" or not isinstance(value, (list, tuple)):
+        return complete_field(field, value, path, strict=True)
+    known = [
+        (_normalize(entry), entry)
+        for entry in (stored if isinstance(stored, list) else [])
+    ]
+    result = []
+    for index, entry in enumerate(value):
+        own = next((raw for normalised, raw in known if normalised == entry), None)
+        if own is None and entry is not None:
+            own = complete_object(field.cls, entry, f"{path}[{index}]")
+        result.append(own)
+    return result
 
 
-def _denorm_url(url: Any) -> Any:
-    """Denormalise a single URL dict back to Gramps JSON format."""
-    if not isinstance(url, dict):
-        return url
-    path = url.get("path") or url.get("href", "")
-    desc = url.get("desc") or url.get("description", "")
-    return {
-        "_class": "Url",
-        "path": path,
-        "desc": desc,
-        "type": _denorm_url_type(url.get("type")),
-        "private": bool(url.get("private", False)),
+def _children(handles: List[str], stored: Any) -> List[Dict]:
+    """
+    Return the child references of a family for a plain list of handles.
+
+    Args:
+        handles: Handles of all children.
+        stored: Child references the family has already, or None.
+
+    Returns:
+        One reference per handle. A child that already belongs to the family
+        keeps its reference with relationships, citations and notes.
+    """
+    known = {
+        ref.get("ref"): ref
+        for ref in (stored if isinstance(stored, list) else [])
+        if isinstance(ref, dict)
     }
+    return [
+        known.get(handle) or complete_object("ChildRef", handle, "child_handles")
+        for handle in handles
+    ]
 
 
-def _denorm_place_name(name: Any) -> Any:
-    """Denormalise a place name (dict or plain string) to Gramps JSON PlaceName format."""
-    if isinstance(name, str):
-        name = {"value": name}
-    if not isinstance(name, dict):
-        return name
-    return {
-        "_class": "PlaceName",
-        "value": name.get("value", ""),
-        "date": _denorm_date(name.get("date", {})),
-        "lang": name.get("lang", ""),
-    }
-
-
-def _denorm_media_ref(ref: Any) -> Any:
-    """Denormalise a single media-ref dict back to Gramps JSON MediaRef format."""
-    if not isinstance(ref, dict):
-        return ref
-    result = dict(ref)
-    result["_class"] = "MediaRef"
-    result.setdefault("rect", None)
-    result.setdefault("private", False)
-    result.setdefault("note_list", [])
-    result.setdefault("attribute_list", [])
-    result.setdefault("citation_list", [])
-    return result
-
-
-def _denorm_attribute(attr: Any) -> Any:
-    """Denormalise a single attribute dict back to Gramps JSON Attribute format."""
-    if not isinstance(attr, dict):
-        return attr
-    result = dict(attr)
-    result["_class"] = "Attribute"
-    atype = result.pop("type", {})
-    if isinstance(atype, str):
-        atype = {"_class": "AttributeType", "value": 0, "string": atype}
-    elif not isinstance(atype, dict):
-        atype = {"_class": "AttributeType", "value": 0, "string": ""}
-    elif "_class" not in atype:
-        atype["_class"] = "AttributeType"
-    result["type"] = atype
-    result.setdefault("value", "")
-    result.setdefault("private", False)
-    result.setdefault("citation_list", [])
-    result.setdefault("note_list", [])
-    return result
-
-
-def _denorm_address(addr: Any) -> Any:
-    """Denormalise a single address dict back to Gramps JSON Address format."""
-    if not isinstance(addr, dict):
-        return addr
-    result = dict(addr)
-    result["_class"] = "Address"
-    result["date"] = _denorm_date(result.get("date", {}))
-    for field in ("street", "locality", "city", "county", "state",
-                  "country", "postal", "phone"):
-        result.setdefault(field, "")
-    result.setdefault("private", False)
-    result.setdefault("citation_list", [])
-    result.setdefault("note_list", [])
-    return result
-
-
-def _denorm_person_ref(ref: Any) -> Any:
-    """Denormalise a single person-ref dict back to Gramps JSON PersonRef format."""
-    if not isinstance(ref, dict):
-        return ref
-    result = dict(ref)
-    result["_class"] = "PersonRef"
-    result.setdefault("rel", "")
-    result.setdefault("private", False)
-    result.setdefault("note_list", [])
-    result.setdefault("citation_list", [])
-    result.setdefault("attribute_list", [])
-    return result
-
-
-def _denorm_lds_ord(ord_: Any) -> Any:
-    """Denormalise a single LDS ordinance dict back to Gramps JSON LdsOrd format."""
-    if not isinstance(ord_, dict):
-        return ord_
-    result = dict(ord_)
-    result["_class"] = "LdsOrd"
-    result["date"] = _denorm_date(result.get("date", {}))
-    result.setdefault("temple", "")
-    result.setdefault("place", None)
-    result.setdefault("family_handle", None)
-    result.setdefault("status", {"_class": "LdsOrdStatus", "value": 0, "string": ""})
-    result.setdefault("private", False)
-    result.setdefault("citation_list", [])
-    result.setdefault("note_list", [])
-    return result
-
-
-def _denorm_repo_ref(ref: Any) -> Any:
-    """Denormalise a single repo-ref dict back to Gramps JSON RepoRef format."""
-    if not isinstance(ref, dict):
-        return ref
-    result = dict(ref)
-    result["_class"] = "RepoRef"
-    if "callno" in result and "call_number" not in result:
-        result["call_number"] = result.pop("callno")
-    result.setdefault("call_number", "")
-    # type (string or missing) → media_type SourceMediaType object
-    mtype = result.pop("type", result.pop("media_type", {}))
-    if not isinstance(mtype, dict):
-        mtype = {"_class": "SourceMediaType", "value": 0, "string": ""}
-    elif "_class" not in mtype:
-        mtype["_class"] = "SourceMediaType"
-    result["media_type"] = mtype
-    result.setdefault("note_list", [])
-    result.setdefault("private", False)
-    return result
-
-
-def _denorm_note_text(text: Any) -> Any:
-    """Denormalise note text to Gramps JSON StyledText format."""
-    if not isinstance(text, dict):
-        return {"_class": "StyledText", "string": str(text) if text else "", "tags": []}
-    result = dict(text)
-    result["_class"] = "StyledText"
-    result.setdefault("string", "")
-    result.setdefault("tags", [])
-    return result
+# Keys that are set separately, or that a read adds without being part of the object
+_SKIPPED_KEYS = {
+    "_class", "handle", "gramps_id", "change", "private",
+    "extended", "profile", "backlinks",
+}
 
 
 def _merge_into(base: Dict, patch: Dict, obj_type: str) -> None:
-    """Apply normalised patch fields onto an existing Gramps JSON base."""
-    field_map = _FIELD_PATCH_MAP.get(obj_type, {})
+    """
+    Apply normalised patch fields onto an existing Gramps JSON base.
+
+    Args:
+        base: Gramps JSON of the object, changed in place.
+        patch: Fields in the normalised form a caller reads and writes.
+        obj_type: One of ``person``, ``family``, ``event``, etc.
+
+    Raises:
+        GrampsAPIError: If a field holds something Gramps cannot store.
+    """
+    renamed = _FIELD_PATCH_MAP.get(obj_type, {})
+    fields = SCHEMAS.get(OBJECT_CLASS.get(obj_type, ""), {})
     for key, val in patch.items():
-        if key in ("handle", "gramps_id", "change", "private"):
+        if key in _SKIPPED_KEYS or (val is None and key != "date"):
             continue
-        gramps_key = field_map.get(key, key)
-        converter = _FIELD_CONVERTERS.get((obj_type, key))
-        if converter:
-            base[gramps_key] = converter(val)
-        elif key == "date":
-            base[gramps_key] = _denorm_date(val)
-        elif key in ("primary_name",):
-            base[gramps_key] = _denorm_name(val)
-        elif key == "event_ref_list" and isinstance(val, list):
-            base[gramps_key] = [_denorm_event_ref(e) for e in val]
-        elif key == "child_ref_list" and isinstance(val, list):
-            base[gramps_key] = [_denorm_child_ref(c) for c in val]
-        elif key == "child_handles" and isinstance(val, list):
-            # FamilySaveParams convenience: flat handle list → child_ref_list
-            base["child_ref_list"] = [_denorm_child_ref({"ref": h}) for h in val]
-        elif obj_type == "place" and key == "name" and isinstance(val, dict):
-            base["name"] = _denorm_place_name(val)
-            new_val = val.get("value", "")
-            if new_val:
-                existing_title = base.get("title", "")
-                if existing_title and "," in existing_title:
-                    suffix = existing_title.split(",", 1)[1]
-                    base["title"] = f"{new_val},{suffix}"
-                else:
-                    base["title"] = new_val
-        elif obj_type == "place" and key == "placeref_list" and isinstance(val, list):
-            base[gramps_key] = [_denorm_place_ref(r) for r in val]
-        elif obj_type == "place" and key == "alt_names" and isinstance(val, list):
-            base[gramps_key] = [_denorm_place_name(n) for n in val]
-        elif key == "urls" and isinstance(val, list):
-            base[gramps_key] = [_denorm_url(u) for u in val]
-        elif key == "reporef_list" and isinstance(val, list):
-            base[gramps_key] = [_denorm_repo_ref(r) for r in val]
-        elif key == "media_list" and isinstance(val, list):
-            base[gramps_key] = [_denorm_media_ref(m) for m in val]
-        elif key == "attribute_list" and isinstance(val, list):
-            base[gramps_key] = [_denorm_attribute(a) for a in val]
-        elif key == "address_list" and isinstance(val, list):
-            base[gramps_key] = [_denorm_address(a) for a in val]
-        elif key == "person_ref_list" and isinstance(val, list):
-            base[gramps_key] = [_denorm_person_ref(r) for r in val]
-        elif key == "lds_ord_list" and isinstance(val, list):
-            base[gramps_key] = [_denorm_lds_ord(o) for o in val]
-        elif obj_type == "note" and key == "text" and isinstance(val, dict):
-            base[gramps_key] = _denorm_note_text(val)
-        elif isinstance(val, list):
-            base[gramps_key] = val  # plain handle lists: note_list, citation_list, …
-        elif val is not None:
-            base[gramps_key] = val
+        if key == "child_handles" and isinstance(val, list):
+            # FamilySaveParams convenience: flat handle list -> child_ref_list
+            base["child_ref_list"] = _children(val, base.get("child_ref_list"))
+            continue
+        gramps_key = renamed.get(key, key)
+        field = fields.get(gramps_key) or LISTS_BY_NAME.get(gramps_key) or ANY
+        path = f"{obj_type}.{key}"
+        base[gramps_key] = _convert_known(field, val, base.get(gramps_key), path)
+        if obj_type == "place" and key == "name":
+            _rename_title(base)
 
 
-def _denorm_name(name: Dict) -> Dict:
-    """Convert our name dict back to Gramps JSON name format."""
-    if not isinstance(name, dict):
-        return name
-    result = {"_class": "Name"}
-    result["first_name"] = name.get("first_name") or ""
-    result["suffix"] = name.get("suffix") or ""
-    result["title"] = name.get("title") or ""
-    result["call"] = name.get("call") or ""
-    result["nick"] = name.get("nick") or ""
-    result["famnick"] = name.get("famnick") or ""
-    result["group_as"] = name.get("group_as") or ""
-    result["sort_as"] = name.get("sort_as", 0)
-    result["display_as"] = name.get("display_as", 0)
-    result["private"] = bool(name.get("private", False))
-    name_type_str = name.get("type", "Birth Name")
-    result["type"] = _denorm_type(name_type_str, "NameType")
-    result["date"] = _denorm_date(name.get("date", {}))
-    result["citation_list"] = name.get("citation_list", [])
-    result["note_list"] = name.get("note_list", [])
-    surname_list = []
-    for sn in name.get("surname_list", []):
-        surname_list.append({
-            "_class": "Surname",
-            "surname": sn.get("surname") or "",
-            "prefix": sn.get("prefix") or "",
-            "primary": bool(sn.get("primary", True)),
-            "connector": sn.get("connector") or "",
-            "origintype": {"_class": "NameOriginType", "value": 1, "string": ""},
-        })
-    result["surname_list"] = surname_list
-    return result
+def _rename_title(place: Dict) -> None:
+    """Put the name of a place at the start of its title, in place."""
+    name = place["name"]["value"]
+    if name:
+        title = place.get("title") or ""
+        suffix = title.split(",", 1)[1] if "," in title else None
+        place["title"] = name if suffix is None else f"{name},{suffix}"
 
 
 # Field renames: our key → Gramps JSON key (only where they differ)
 _FIELD_PATCH_MAP: Dict[str, Dict[str, str]] = {
     "family": {"relationship": "type"},
 }
-
-# Per-(obj_type, field) converters
-_FIELD_CONVERTERS: Dict[Tuple[str, str], Any] = {
-    ("event", "type"): lambda v: _denorm_type(v, "EventType"),
-    ("family", "relationship"): lambda v: _denorm_type(v, "FamilyRelType"),
-    ("place", "place_type"): lambda v: _denorm_type(v, "PlaceType"),
-    ("note", "type"): lambda v: _denorm_type(v, "NoteType"),
-    ("repository", "type"): lambda v: _denorm_type(v, "RepositoryType"),
-}
-
-
-def _empty_gramps_json(obj_type: str) -> Dict:
-    """Return a minimal empty Gramps JSON dict for a new object."""
-    templates: Dict[str, Dict] = {
-        "person": {
-            "_class": "Person", "gender": 2,
-            "primary_name": {
-                "_class": "Name", "first_name": "", "surname_list": [],
-                "suffix": "", "title": "", "call": "", "nick": "",
-                "famnick": "", "group_as": "", "sort_as": 0, "display_as": 0,
-                "private": False, "citation_list": [], "note_list": [],
-                "type": {"_class": "NameType", "value": 2, "string": ""},
-                "date": _denorm_date({})
-            },
-            "alternate_names": [], "death_ref_index": -1, "birth_ref_index": -1,
-            "event_ref_list": [], "family_list": [], "parent_family_list": [],
-            "media_list": [], "address_list": [], "attribute_list": [],
-            "urls": [], "lds_ord_list": [], "citation_list": [],
-            "note_list": [], "tag_list": [], "person_ref_list": [],
-        },
-        "family": {
-            "_class": "Family",
-            "father_handle": None, "mother_handle": None,
-            "child_ref_list": [], "event_ref_list": [], "media_list": [],
-            "attribute_list": [], "lds_ord_list": [], "citation_list": [],
-            "note_list": [], "tag_list": [],
-            "type": {"_class": "FamilyRelType", "value": 0, "string": ""},
-        },
-        "event": {
-            "_class": "Event",
-            "type": {"_class": "EventType", "value": 12, "string": ""},
-            "date": _denorm_date({}), "description": "", "place": None,
-            "citation_list": [], "note_list": [], "media_list": [],
-            "attribute_list": [], "tag_list": [],
-        },
-        "place": {
-            "_class": "Place", "title": "", "long": "", "lat": "", "code": "",
-            "place_type": {"_class": "PlaceType", "value": -1, "string": ""},
-            "alt_names": [], "placeref_list": [],
-            "name": {"_class": "PlaceName", "value": "", "date": _denorm_date({}), "lang": ""},
-            "alt_loc": [], "urls": [], "media_list": [], "citation_list": [],
-            "note_list": [], "tag_list": [],
-        },
-        "source": {
-            "_class": "Source", "title": "", "author": "", "pubinfo": "",
-            "abbrev": "", "note_list": [], "media_list": [], "reporef_list": [],
-            "attribute_list": [], "tag_list": [], "data_maps": [],
-        },
-        "citation": {
-            "_class": "Citation", "page": "", "confidence": 2,
-            "source_handle": None, "date": _denorm_date({}),
-            "note_list": [], "media_list": [], "attribute_list": [], "tag_list": [],
-        },
-        "note": {
-            "_class": "Note", "format": 0,
-            "text": {"_class": "StyledText", "string": "", "tags": []},
-            "type": {"_class": "NoteType", "value": 1, "string": ""}, "tag_list": [],
-        },
-        "media": {
-            "_class": "Media", "path": "", "mime": "", "desc": "",
-            "checksum": "", "date": _denorm_date({}),
-            "note_list": [], "citation_list": [], "attribute_list": [],
-            "tag_list": [], "media_list": [],
-        },
-        "repository": {
-            "_class": "Repository", "name": "",
-            "type": {"_class": "RepositoryType", "value": 0, "string": ""},
-            "address_list": [], "urls": [], "note_list": [], "tag_list": [],
-        },
-    }
-    return templates.get(obj_type, {"_class": obj_type.title()})
 
 
 # ---------------------------------------------------------------------------

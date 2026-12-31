@@ -347,7 +347,8 @@ class TestSearchCandidatesPrefilter:
         """
         import sqlite3
 
-        from gramps_mcp._gramps_sqlite import GrampsSqliteDB, _denorm_date
+        from gramps_mcp._gramps_objects import complete_object
+        from gramps_mcp._gramps_sqlite import GrampsSqliteDB
 
         conn = sqlite3.connect(":memory:")
         conn.row_factory = sqlite3.Row
@@ -355,7 +356,7 @@ class TestSearchCandidatesPrefilter:
         data = {
             "_class": "Event", "handle": "h_clean_001", "gramps_id": "E0099",
             "type": {"_class": "EventType", "value": 12, "string": ""},
-            "date": _denorm_date({}), "description": "", "place": None,
+            "date": complete_object("Date", {}), "description": "", "place": None,
             "citation_list": [], "note_list": [], "media_list": [],
             "attribute_list": [], "tag_list": [], "change": 0, "private": False,
         }
@@ -390,7 +391,8 @@ class TestSearchCandidatesPrefilter:
         """
         import sqlite3
 
-        from gramps_mcp._gramps_sqlite import GrampsSqliteDB, _denorm_date
+        from gramps_mcp._gramps_objects import complete_object
+        from gramps_mcp._gramps_sqlite import GrampsSqliteDB
 
         conn = sqlite3.connect(":memory:")
         conn.row_factory = sqlite3.Row
@@ -410,7 +412,7 @@ class TestSearchCandidatesPrefilter:
                 "group_as": "", "sort_as": 0, "display_as": 0, "private": False,
                 "citation_list": [], "note_list": [],
                 "type": {"_class": "NameType", "value": 2, "string": ""},
-                "date": _denorm_date({}),
+                "date": complete_object("Date", {}),
             },
             "alternate_names": [], "death_ref_index": -1, "birth_ref_index": -1,
             "event_ref_list": [], "family_list": [], "parent_family_list": [],
@@ -448,7 +450,8 @@ class TestTextMatchAlternateNames:
     def _make_client_with_alt_name_person(self):
         import sqlite3
 
-        from gramps_mcp._gramps_sqlite import GrampsSqliteDB, _denorm_date
+        from gramps_mcp._gramps_objects import complete_object
+        from gramps_mcp._gramps_sqlite import GrampsSqliteDB
         from gramps_mcp.sqlite_client import GrampsSqliteClient
 
         def _name(first, surname):
@@ -465,7 +468,7 @@ class TestTextMatchAlternateNames:
                 "group_as": "", "sort_as": 0, "display_as": 0, "private": False,
                 "citation_list": [], "note_list": [],
                 "type": {"_class": "NameType", "value": 2, "string": ""},
-                "date": _denorm_date({}),
+                "date": complete_object("Date", {}),
             }
 
         conn = sqlite3.connect(":memory:")

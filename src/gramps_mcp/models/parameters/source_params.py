@@ -118,7 +118,12 @@ class SourceSaveParams(BaseDataModel):
 
     title: str = Field(..., description="Source title", min_length=1)
     reporef_list: Optional[List[Dict[str, Any]]] = Field(
-        None, description="List of repository references for this source"
+        None,
+        description=(
+            "List of repository references: {'ref': repository handle, "
+            "'call_number': text, 'media_type': name such as 'Book', 'Film', "
+            "'Electronic' or any own text}. The media type is 'Book' if omitted"
+        ),
     )
     author: Optional[str] = Field(None, description="Source author")
     pubinfo: Optional[str] = Field(None, description="Publication information")

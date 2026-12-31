@@ -605,7 +605,7 @@ def _name_identity(name: dict) -> tuple:
         sn.get("surname", "") for sn in name.get("surname_list", [])
     )
     name_type = name.get("type", {})
-    # _denorm_type maps every non-standard type string to the same "Custom"
+    # type_from_name maps every non-standard type string to the same "Custom"
     # sentinel (value=0), with the actual label only in `string` — comparing
     # value alone would treat two distinct custom types as duplicates.
     return (
