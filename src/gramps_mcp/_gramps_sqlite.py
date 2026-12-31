@@ -37,6 +37,7 @@ import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
 from ._gramps_db import GrampsXmlDB
+from ._gramps_references import delete_references, write_references
 from ._privacy_local import LocalPrivacy
 from .client import GrampsAPIError
 
@@ -794,6 +795,7 @@ class GrampsSqliteDB(GrampsXmlDB):
                         f"UPDATE {table} SET {set_clause} WHERE handle=?",  # noqa: S608
                         vals,
                     )
+                write_references(self._conn, obj_type, handle, gramps_json)
                 # Fix B: update parent_family_list of children when family written with child data
                 if obj_type == "family" and (
                     "child_handles" in obj or "child_ref_list" in obj
@@ -837,7 +839,21 @@ class GrampsSqliteDB(GrampsXmlDB):
         return obj
 
     def delete(self, obj_type: str, handle: str) -> None:
-        """Delete an object from SQLite by handle."""
+        """
+        Delete an object and its outgoing reference rows from SQLite by handle.
+
+        Like the remove methods of Gramps, this does not unlink the objects that
+        still refer to it, and keeps their reference rows. The tool
+        delete_object does unlink them.
+
+        Args:
+            obj_type: One of ``person``, ``family``, ``event``, etc.
+            handle:   Handle of the object.
+
+        Raises:
+            GrampsAPIError: If the database is read-only, the object does not
+                exist, or on write errors.
+        """
         if self._read_only:
             raise GrampsAPIError(
                 "Cannot write: database is open in read-only mode."
@@ -851,6 +867,7 @@ class GrampsSqliteDB(GrampsXmlDB):
                     f"DELETE FROM {table} WHERE handle = ?",  # noqa: S608
                     (handle,),
                 )
+                delete_references(self._conn, handle)
         except sqlite3.Error as exc:
             raise GrampsAPIError(
                 f"SQLite delete error for {obj_type}/{handle}: {exc}"
@@ -952,6 +969,24 @@ def _compute_birth_death_indices(conn: Any, event_ref_list: List[Dict]) -> Tuple
     return birth_idx, death_idx
 
 
+def _write_linked(conn: Any, table: str, handle: str, data: Dict) -> None:
+    """
+    Write an object that changed together with the object linked to it.
+
+    Args:
+        conn: Open sqlite3.Connection within an active transaction.
+        table: Table of the object, "person" or "family".
+        handle: Handle of the existing row.
+        data: Complete new Gramps JSON; its change time is set.
+    """
+    data["change"] = int(time.time())
+    conn.execute(
+        f"UPDATE {table} SET json_data = ?, change = ? WHERE handle = ?",  # noqa: S608
+        (json.dumps(data, ensure_ascii=False), data["change"], handle),
+    )
+    write_references(conn, table, handle, data)
+
+
 def _update_parent_family_list(conn: Any, family_handle: str, child_handles: List[str]) -> None:
     """
     Add family_handle to parent_family_list of each child person in the DB.
@@ -979,11 +1014,7 @@ def _update_parent_family_list(conn: Any, family_handle: str, child_handles: Lis
         if family_handle not in pfl:
             pfl.append(family_handle)
             person_data["parent_family_list"] = pfl
-            person_data["change"] = int(time.time())
-            conn.execute(
-                "UPDATE person SET json_data = ?, change = ? WHERE handle = ?",  # noqa: S608
-                (json.dumps(person_data, ensure_ascii=False), person_data["change"], child_handle),
-            )
+            _write_linked(conn, "person", child_handle, person_data)
 
 
 def _update_person_family_list(conn: Any, family_handle: str, person_handle: str) -> None:
@@ -1013,11 +1044,7 @@ def _update_person_family_list(conn: Any, family_handle: str, person_handle: str
     if family_handle not in fl:
         fl.append(family_handle)
         person_data["family_list"] = fl
-        person_data["change"] = int(time.time())
-        conn.execute(
-            "UPDATE person SET json_data = ?, change = ? WHERE handle = ?",  # noqa: S608
-            (json.dumps(person_data, ensure_ascii=False), person_data["change"], person_handle),
-        )
+        _write_linked(conn, "person", person_handle, person_data)
 
 
 def _remove_person_family_list(conn: Any, family_handle: str, person_handle: str) -> None:
@@ -1048,11 +1075,7 @@ def _remove_person_family_list(conn: Any, family_handle: str, person_handle: str
     if family_handle in fl:
         fl.remove(family_handle)
         person_data["family_list"] = fl
-        person_data["change"] = int(time.time())
-        conn.execute(
-            "UPDATE person SET json_data = ?, change = ? WHERE handle = ?",  # noqa: S608
-            (json.dumps(person_data, ensure_ascii=False), person_data["change"], person_handle),
-        )
+        _write_linked(conn, "person", person_handle, person_data)
 
 
 def _update_family_child_ref_list(
@@ -1096,15 +1119,7 @@ def _update_family_child_ref_list(
                 "note_list": [],
             })
             family_data["child_ref_list"] = child_ref_list
-            family_data["change"] = int(time.time())
-            conn.execute(
-                "UPDATE family SET json_data = ?, change = ? WHERE handle = ?",  # noqa: S608
-                (
-                    json.dumps(family_data, ensure_ascii=False),
-                    family_data["change"],
-                    family_handle,
-                ),
-            )
+            _write_linked(conn, "family", family_handle, family_data)
 
 
 def _denorm_child_ref(cref: Any) -> Any:

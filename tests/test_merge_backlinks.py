@@ -12,8 +12,8 @@ from typing import List
 
 import pytest
 
+from gramps_mcp._gramps_references import person_references
 from gramps_mcp.merge.operations import load_backups, merge_persons, split_person
-from gramps_mcp.merge.references import person_references
 
 from .test_merge_shared_references import _person_ref
 from .test_merge_tools import _SCHEMA, _event, _insert_event, _insert_person, _person
@@ -93,7 +93,7 @@ def _merge(conn: sqlite3.Connection, backup_file=None) -> List[str]:
             assert '"h_l"' not in row[0] and 'Person/handle/h_l"' not in row[0]
     rows = [tuple(row) for row in conn.execute("SELECT * FROM reference")]
     assert len(rows) == len(set(rows))
-    assert not any("h_l" in row for row in rows)
+    assert not any(row[0] == "h_l" or row[2:] == ("h_l", "Person") for row in rows)
     assert _rows(conn, "h_w") == person_references(_load(conn, "person", "h_w"))
     return changes
 
@@ -232,7 +232,7 @@ class TestLinksInNotes:
 
     @pytest.mark.parametrize("rows", [True, False])
     def test_link_is_moved(self, rows):
-        """Only the link target changes, and the row is correct."""
+        """Only the link target changes, and the rows are correct."""
         conn = _make_db()
         bold = {"name": {"value": 0}, "value": None, "ranges": [[0, 1]]}
         others = [_link("h_x"), _link("h_l", "Event"), bold]
@@ -247,7 +247,11 @@ class TestLinksInNotes:
         assert text["string"] == "Text h_l"
         assert _load(conn, "note", "n1")["change"] > 0
         found = conn.execute("SELECT * FROM reference WHERE obj_handle='n1'")
-        assert [tuple(row) for row in found] == [("n1", "Note", "h_w", "Person")]
+        assert sorted(tuple(row) for row in found) == [
+            ("n1", "Note", "h_l", "Event"),
+            ("n1", "Note", "h_w", "Person"),
+            ("n1", "Note", "h_x", "Person"),
+        ]
         assert changes == ["note N1: link to I_L now points to I_W"]
 
     @pytest.mark.parametrize("tags", [None, [], [_link("h_x")], [_link("h_l2")]])

@@ -15,6 +15,10 @@ Strategy
 * **Sub-object fields** — EventRef, MediaRef, ChildRef, PersonRef, Address,
   LdsOrd, RepoRef, Attribute — ensured to have their required keys.
 
+* **Reference table** — the rows Gramps reads backlinks from are compared with
+  the JSON of each object, and rows of deleted objects are removed, because they
+  crash the References tab.  Same result as "Rebuild Reference Maps" in Gramps.
+
 Run while Gramps Desktop is **closed**.
 
 Usage:
@@ -28,6 +32,7 @@ import sqlite3
 from typing import Any, Dict, List, Optional, Tuple
 
 # Import canonical templates and sub-object denormalisers from the package.
+from gramps_mcp._gramps_references import repair_references
 from gramps_mcp._gramps_sqlite import _denorm_date, _empty_gramps_json, _secondaries
 
 
@@ -555,7 +560,8 @@ def repair_place_secondary_columns(
 def main() -> None:
     """Run the repair against the given Gramps SQLite database."""
     parser = argparse.ArgumentParser(
-        description="Backfill missing required fields in a Gramps SQLite database."
+        description="Repair missing fields, columns and backlinks in a Gramps "
+        "SQLite database."
     )
     parser.add_argument("db_path", help="Path to the Gramps sqlite.db file")
     parser.add_argument(
@@ -596,6 +602,10 @@ def main() -> None:
             scanned, fixed = repair_place_secondary_columns(conn, args.dry_run)
             status = "would fix" if args.dry_run else "fixed"
             print(f"  {'place.cols':12s}: scanned {scanned:5d}  {status} {fixed}")
+            total_fixed += fixed
+            scanned, fixed = repair_references(conn, args.dry_run)
+            status = "would fix" if args.dry_run else "fixed"
+            print(f"  {'references':12s}: scanned {scanned:5d}  {status} {fixed}")
             total_fixed += fixed
     finally:
         conn.close()

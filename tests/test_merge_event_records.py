@@ -11,9 +11,9 @@ import sqlite3
 import pytest
 from gramps_schema import SCHEMA, column_mismatches
 
+from gramps_mcp._gramps_references import REFERENCES_BY_TABLE
 from gramps_mcp._gramps_rows import row_columns
 from gramps_mcp.client import GrampsWebAPIClient, get_client
-from gramps_mcp.merge.references import REFERENCES_BY_TABLE
 from gramps_mcp.tools.search_details import merge_events_tool
 
 from .conftest import _reset_client_singletons

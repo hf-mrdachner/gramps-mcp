@@ -29,7 +29,6 @@ from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
 from .._gramps_rows import update_row
 from .locking import write_lock
-from .references import REFERENCES_BY_TABLE, rebuild_references
 
 
 class RecordMergeError(ValueError):
@@ -56,7 +55,7 @@ class RecordMerge:
         Add a changed record.
 
         Args:
-            table: Table of the record, one of REFERENCES_BY_TABLE.
+            table: Table of the record, e.g. "event".
             handle: DB handle of the record.
             obj: Complete new Gramps JSON.
         """
@@ -155,8 +154,8 @@ def records_mentioning(
     """
     Read the records whose JSON contains a handle anywhere.
 
-    The reference table is not used, because the MCP tools write no rows for
-    some records.
+    The reference table is not used, because rows are missing in trees written
+    by earlier versions of the MCP tools.
 
     Args:
         conn: SQLite connection.
@@ -255,10 +254,8 @@ def _write(
         loser_handle: Handle of the loser.
     """
     for name, objects in merge.updated.items():
-        obj_class, references = REFERENCES_BY_TABLE[name]
         for handle, obj in objects.items():
             update_row(conn, name, handle, obj)
-            rebuild_references(conn, obj_class, handle, references(obj))
     conn.execute(f"DELETE FROM {table} WHERE handle=?", (loser_handle,))
     # Reason: rows of others that still point to the loser are outdated, because
     # everything whose JSON refers to it has been rewritten.

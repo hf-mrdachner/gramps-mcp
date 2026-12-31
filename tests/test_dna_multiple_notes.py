@@ -97,8 +97,11 @@ def _person(conn) -> dict:
 
 
 def _references(conn) -> set:
-    """Return (person, note) for every reference row."""
-    rows = conn.execute("SELECT obj_handle, ref_handle FROM reference").fetchall()
+    """Return (person, note) for every reference row from a person to a note."""
+    rows = conn.execute(
+        "SELECT obj_handle, ref_handle FROM reference "
+        "WHERE obj_class='Person' AND ref_class='Note'"
+    ).fetchall()
     return {tuple(r) for r in rows}
 
 

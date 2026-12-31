@@ -54,13 +54,11 @@ class FamilyMerge:
         event_changes: Descriptions of the replaced event references.
         unlisted: Handle, label and role of the loser for each family that is
             missing from the loser's own list.
-        rows: Object, class, target and target class of new reference rows.
     """
 
     families: Dict[str, dict] = field(default_factory=dict)
     event_changes: List[str] = field(default_factory=list)
     unlisted: List[Tuple[str, str, str]] = field(default_factory=list)
-    rows: List[Tuple[str, str, str, str]] = field(default_factory=list)
 
 
 def _replace_events(family: dict, merge: EventMerge) -> List[str]:
@@ -162,9 +160,9 @@ def plan_family_merge(
     listed = {
         handle for name in _PERSON_LISTS.values() for handle in get_list(loser, name)
     }
-    # Reason: the lists of the loser may be incomplete, and the MCP tools write
-    # no reference rows for families, so the JSON is searched. One pass finds
-    # the loser and all events.
+    # Reason: the lists of the loser may be incomplete, and rows are missing in
+    # trees written by earlier versions of the MCP tools, so the JSON is
+    # searched. One pass finds the loser and all events.
     needles = [f'"{handle}"' for handle in events.replacements]
     found: List[Tuple[int, str, dict]] = []
     for row in conn.execute(
@@ -184,17 +182,9 @@ def plan_family_merge(
         if roles or combined or changes:
             merge.families[handle] = family
         merge.event_changes += [f"family {label}: {change}" for change in changes]
-        if changes:
-            targets = set(map(ref_target, family["event_ref_list"]))
-            merge.rows += [
-                (handle, "Family", event, "Event")
-                for event in dict.fromkeys(events.replacements.values())
-                if event in targets
-            ]
         for role in roles:
             if handle not in get_list(loser, _PERSON_LISTS[role]):
                 merge.unlisted.append((handle, label, role))
-                merge.rows.append((handle, "Family", new, "Person"))
     return merge
 
 
@@ -228,7 +218,7 @@ def link_unlisted_families(winner: dict, loser: dict, merge: FamilyMerge) -> Lis
 
 def apply_family_merge(conn: sqlite3.Connection, merge: FamilyMerge) -> None:
     """
-    Write the families and their new reference rows.
+    Write the families and their reference rows.
 
     Args:
         conn: SQLite connection (transaction managed by caller).
@@ -236,9 +226,3 @@ def apply_family_merge(conn: sqlite3.Connection, merge: FamilyMerge) -> None:
     """
     for handle, family in merge.families.items():
         update_row(conn, "family", handle, family)
-    # Reason: rows the merge would duplicate are removed by the caller.
-    conn.executemany(
-        "INSERT INTO reference (obj_handle, obj_class, ref_handle, ref_class) "
-        "VALUES (?, ?, ?, ?)",
-        merge.rows,
-    )

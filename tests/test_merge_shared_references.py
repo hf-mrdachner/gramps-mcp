@@ -28,8 +28,8 @@ from typing import List
 
 import pytest
 
+from gramps_mcp._gramps_references import person_references
 from gramps_mcp.merge.operations import load_backups, merge_persons, split_person
-from gramps_mcp.merge.references import person_references
 
 from .test_merge_tools import (
     _SCHEMA,

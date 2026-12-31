@@ -28,6 +28,7 @@ import json
 import sqlite3
 from typing import Dict, List, Optional, Set, Tuple, Union
 
+from .._gramps_references import delete_references, write_references
 from .._gramps_rows import row_columns, update_row
 from ..privacy import LocalPrivacy
 from .backlinks import (
@@ -68,7 +69,6 @@ from .families import (
 )
 from .locking import write_lock
 from .names import merge_names
-from .references import rebuild_person_references
 
 
 class SelfMergeError(ValueError):
@@ -274,29 +274,23 @@ def _commit_merge(
         backlinks: Other persons and notes that referred to the loser.
         families: Families that referred to the loser or a deleted event.
     """
-    update_row(conn, "person", winner_handle, wp)
-
-    apply_family_merge(conn, families)
-    apply_event_merge(conn, event_merge)
-    apply_backlink_merge(conn, backlinks, winner_handle)
-
-    conn.execute(
-        "UPDATE reference SET obj_handle=? WHERE obj_handle=?",
-        (winner_handle, loser_handle),
-    )
+    # Reason: rows of others are moved first, because each write below replaces
+    # the rows of its object by those its JSON justifies.
+    delete_references(conn, loser_handle)
     conn.execute(
         "UPDATE reference SET ref_handle=? WHERE ref_handle=?",
         (winner_handle, loser_handle),
     )
-    conn.execute("DELETE FROM reference WHERE obj_handle=ref_handle")
     conn.execute("""
         DELETE FROM reference WHERE rowid NOT IN (
             SELECT MIN(rowid) FROM reference
             GROUP BY obj_handle, obj_class, ref_handle, ref_class
         )
     """)
-    # Reason: the moved rows include those of loser data that was not merged.
-    rebuild_person_references(conn, winner_handle, wp)
+    update_row(conn, "person", winner_handle, wp)
+    apply_family_merge(conn, families)
+    apply_event_merge(conn, event_merge)
+    apply_backlink_merge(conn, backlinks)
 
     conn.execute("DELETE FROM person WHERE handle=?", (loser_handle,))
 
@@ -348,7 +342,7 @@ def _restore_person(
         f"VALUES ({', '.join('?' * len(columns))})",
         tuple(columns.values()),
     )
-    rebuild_person_references(conn, loser_handle, lp)
+    write_references(conn, "person", loser_handle, lp)
     return True, f"Restored: {loser_id} ({LocalPrivacy(conn).name(lp)})"
 
 
@@ -459,7 +453,7 @@ def _split(conn: sqlite3.Connection, gramps_id: str, backup_file: str) -> List[s
                 "SELECT json_data FROM person WHERE handle=?", (handle,)
             ).fetchone()
             if row is not None:
-                rebuild_person_references(conn, handle, json.loads(row["json_data"]))
+                write_references(conn, "person", handle, json.loads(row["json_data"]))
 
     messages.append(f"Restored: {restored}/{len(matching)} person(s)")
     messages.append(
