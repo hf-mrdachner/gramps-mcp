@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Tuple
 
 from mcp.types import TextContent
 
+from gramps_mcp._gramps_rows import update_row
 from gramps_mcp._gramps_sqlite import _TABLE, _TYPE_MAPS
 from gramps_mcp.client import GrampsAPIError
 from gramps_mcp.privacy import LIVING, LocalPrivacy, is_privacy_mode
@@ -215,6 +216,22 @@ _REF_LIST_FIELDS = (
 )
 
 
+def _move_event_indices(data: Dict, old: List, new: List) -> None:
+    """
+    Let birth_ref_index and death_ref_index follow their event references.
+
+    Args:
+        data: Raw Gramps JSON dict, modified in place.
+        old: References before the removal.
+        new: The remaining entries of old; an index to a removed one becomes -1.
+    """
+    for name in ("birth_ref_index", "death_ref_index"):
+        index = data.get(name)
+        if index is not None and 0 <= index < len(old):
+            kept = (i for i, ref in enumerate(new) if ref is old[index])
+            data[name] = next(kept, -1)
+
+
 def _remove_handle_from_json(data: Dict, handle: str) -> Tuple[Dict, List[str]]:
     """
     Remove all occurrences of handle from a Gramps JSON dict.
@@ -233,7 +250,7 @@ def _remove_handle_from_json(data: Dict, handle: str) -> Tuple[Dict, List[str]]:
 
     for f in _NULLABLE_HANDLE_FIELDS:
         if data.get(f) == handle:
-            data[f] = None
+            data[f] = "" if f == "place" else None  # as Gramps does
             affected.append(f)
 
     for f in _PLAIN_LIST_FIELDS:
@@ -253,6 +270,8 @@ def _remove_handle_from_json(data: Dict, handle: str) -> Tuple[Dict, List[str]]:
                 if not (isinstance(item, dict) and item.get("ref") == handle)
             ]
             if len(new) < len(lst):
+                if f == "event_ref_list":
+                    _move_event_indices(data, lst, new)
                 data[f] = new
                 affected.append(f)
 
@@ -423,10 +442,7 @@ def _execute_cascade(conn: Any, plan: CascadeResult) -> None:
                     continue
                 for del_handle in deleting_handles:
                     json_data, _ = _remove_handle_from_json(json_data, del_handle)
-                conn.execute(
-                    f"UPDATE {table} SET json_data = ? WHERE handle = ?",  # noqa: S608
-                    (json.dumps(json_data, ensure_ascii=False), obj_handle),
-                )
+                update_row(conn, obj_type, obj_handle, json_data)
 
             # 2. Delete objects and clean reference table
             for entry in plan.to_delete:

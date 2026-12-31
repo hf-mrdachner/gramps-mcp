@@ -749,11 +749,14 @@ class GrampsSqliteDB(GrampsXmlDB):
                 pass
 
         if not obj.get("gramps_id"):
-            if existing_raw:
-                existing_id = existing_raw.get("gramps_id")
-                obj["gramps_id"] = existing_id or self._next_id(obj_type)
-            else:
-                obj["gramps_id"] = self._next_id(obj_type)
+            known_id = existing_raw.get("gramps_id") if existing_raw else None
+            if row and not known_id:
+                # Reason: if the JSON has lost the ID, the column still knows it.
+                known_id = self._conn.execute(
+                    f"SELECT gramps_id FROM {table} WHERE handle = ?",  # noqa: S608
+                    (handle,),
+                ).fetchone()[0]
+            obj["gramps_id"] = known_id or self._next_id(obj_type)
 
         obj["change"] = int(time.time())
 
@@ -1479,6 +1482,12 @@ def _empty_gramps_json(obj_type: str) -> Dict:
 # ---------------------------------------------------------------------------
 
 
+def _first_object(items: Any) -> Dict:
+    """Return the first dict of a JSON list, or an empty one if there is none."""
+    entries = items if isinstance(items, list) else []
+    return next((entry for entry in entries if isinstance(entry, dict)), {})
+
+
 def _secondaries(obj_type: str, obj: Dict) -> Dict[str, Any]:
     """
     Build the secondary (indexed) column values for a SQLite row.
@@ -1498,12 +1507,11 @@ def _secondaries(obj_type: str, obj: Dict) -> Dict[str, Any]:
     private = 1 if obj.get("private") else 0
 
     if obj_type == "person":
-        pn = obj.get("primary_name", {})
-        sl = pn.get("surname_list", [])
+        pn = obj.get("primary_name") or {}
         return {
             "gramps_id": gid, "gender": obj.get("gender", 2),
             "given_name": pn.get("first_name") or "",
-            "surname": sl[0].get("surname") or "" if sl else "",
+            "surname": _first_object(pn.get("surname_list")).get("surname") or "",
             "birth_ref_index": obj.get("birth_ref_index", -1),
             "death_ref_index": obj.get("death_ref_index", -1),
             "change": change, "private": private,
@@ -1518,7 +1526,8 @@ def _secondaries(obj_type: str, obj: Dict) -> Dict[str, Any]:
     if obj_type == "event":
         return {
             "gramps_id": gid, "description": obj.get("description", ""),
-            "place": obj.get("place") or None,
+            # Reason: Gramps stores an empty string for an event without a place.
+            "place": obj.get("place"),
             "change": change, "private": private,
         }
     if obj_type == "place":
@@ -1527,7 +1536,7 @@ def _secondaries(obj_type: str, obj: Dict) -> Dict[str, Any]:
             "long": obj.get("long", ""), "lat": obj.get("lat", ""),
             "code": obj.get("code", ""),
             # Reason: Gramps finds the top-level places by the empty string.
-            "enclosed_by": (obj.get("placeref_list") or [{}])[0].get("ref") or "",
+            "enclosed_by": _first_object(obj.get("placeref_list")).get("ref") or "",
             "change": change, "private": private,
         }
     if obj_type == "source":

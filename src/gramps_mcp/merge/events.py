@@ -24,11 +24,11 @@ a family still refers to the loser's event, both events are kept.
 
 import json
 import sqlite3
-import time
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
+from .._gramps_rows import row_columns, update_row
 from .details import get_list, reference_values, replace_reference
 from .event_details import combine_events, compare_events, events_match
 from .references import event_references, rebuild_references
@@ -263,18 +263,6 @@ def with_replaced_events(person: dict, merge: EventMerge) -> dict:
     return {**person, "event_ref_list": refs}
 
 
-def _columns(event: dict) -> Dict[str, Any]:
-    """Return the columns of the event table except the handle."""
-    return {
-        "json_data": json.dumps(event, ensure_ascii=False),
-        "gramps_id": event.get("gramps_id"),
-        "description": event.get("description"),
-        "place": event.get("place"),
-        "change": event.get("change"),
-        "private": int(bool(event.get("private"))),
-    }
-
-
 def apply_event_merge(conn: sqlite3.Connection, merge: EventMerge) -> None:
     """
     Write the events, the families and their reference rows.
@@ -286,20 +274,12 @@ def apply_event_merge(conn: sqlite3.Connection, merge: EventMerge) -> None:
         merge: Result of plan_event_merge().
     """
     for handle, event in merge.updated.items():
-        columns = _columns({**event, "change": int(time.time())})
-        assignments = ", ".join(f"{name}=?" for name in columns)
-        conn.execute(
-            f"UPDATE event SET {assignments} WHERE handle=?",
-            (*columns.values(), handle),
-        )
+        update_row(conn, "event", handle, event)
         rebuild_references(conn, "Event", handle, event_references(event))
 
     # Reason: read again, the merge may have replaced the loser as a parent.
     for handle, family, _ in _replace_in_families(conn, merge):
-        conn.execute(
-            "UPDATE family SET json_data=? WHERE handle=?",
-            (json.dumps(family, ensure_ascii=False), handle),
-        )
+        update_row(conn, "family", handle, family)
         # Reason: rows the merge would duplicate are removed by the caller.
         conn.executemany(
             "INSERT INTO reference (obj_handle, obj_class, ref_handle, ref_class) "
@@ -359,7 +339,7 @@ def restore_events(
                 f"NOTE: The ID {label} is now also used by another event — "
                 "change one of them in Gramps."
             )
-        columns = {"handle": handle, **_columns(event)}
+        columns = {"handle": handle, **row_columns("event", event)}
         conn.execute(
             f"INSERT INTO event ({', '.join(columns)}) "
             f"VALUES ({', '.join('?' * len(columns))})",
