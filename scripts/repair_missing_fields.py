@@ -1,19 +1,21 @@
 """
-Repair script: backfill missing required fields in Gramps SQLite objects.
+Repair script: complete Gramps SQLite objects that Gramps cannot load.
 
-Objects stored without fields that Gramps always expects (e.g. ``attribute_list``,
-``date``) cause Gramps' DB-check tool and the Citations view to crash with a
-``KeyError`` in ``cleanup_empty_objects``.
+Gramps rebuilds an object from exactly the keys that are stored. One object with
+a missing field or class makes it fail for the whole table, e.g. in "Rebuild
+Reference Maps" or the Citations view.
 
 Strategy
 --------
-* **Top-level fields** — compared against ``_empty_gramps_json`` templates (our
-  canonical Gramps JSON format).  Any key present in the template but absent
-  from the stored object is back-filled with the template's default value.
-  ``handle``, ``gramps_id``, ``change``, and ``_class`` are never overwritten.
+* **Objects** - every object is completed at every nesting level with the same
+  code that writes new objects: missing fields, classes and types get the
+  defaults of Gramps, a plain string becomes the object it stands for, and
+  attributes of sources and citations get their own class.  Values that are
+  stored are kept or converted.  An object that is already complete is not
+  touched.  What cannot be converted is reported with its place and stays.
 
-* **Sub-object fields** — EventRef, MediaRef, ChildRef, PersonRef, Address,
-  LdsOrd, RepoRef, Attribute — ensured to have their required keys.
+* **Doubtful types** - notes and repositories that may have got a wrong type from
+  an earlier version of the tools are listed, but not changed.
 
 * **Reference table** — the rows Gramps reads backlinks from are compared with
   the JSON of each object, and rows of deleted objects are removed, because they
@@ -28,331 +30,53 @@ Usage:
 
 import argparse
 import json
+import re
 import sqlite3
+import sys
 from typing import Any, Dict, List, Optional, Tuple
 
-# Import canonical templates and sub-object denormalisers from the package.
+from gramps_mcp._gramps_check import find_problems
+from gramps_mcp._gramps_objects import complete_object
 from gramps_mcp._gramps_references import repair_references
-from gramps_mcp._gramps_sqlite import _denorm_date, _empty_gramps_json, _secondaries
-
-
-# ---------------------------------------------------------------------------
-# Top-level repair via template comparison
-# ---------------------------------------------------------------------------
-
-# Fields that are managed by the DB row itself; never add via template.
-_SKIP_KEYS = {"handle", "gramps_id", "change", "_class"}
-
-# Pre-build templates once (they contain _denorm_date calls etc.)
-# NOTE: place is intentionally excluded — Gramps Desktop omits most empty
-# fields from place json_data; only targeted fixes are applied to places.
-_TEMPLATES: Dict[str, Dict] = {
-    t: _empty_gramps_json(t)
-    for t in ("person", "family", "event", "citation", "source", "media")
-}
-
-_EMPTY_DATE = _denorm_date({})
-
-
-def repair_top_level(obj_type: str, data: Dict) -> bool:
-    """
-    Backfill any top-level field that is in the template but absent in data.
-
-    Returns True if any field was added.
-    """
-    template = _TEMPLATES.get(obj_type)
-    if not template:
-        return False
-    changed = False
-    for key, default in template.items():
-        if key in _SKIP_KEYS:
-            continue
-        if key not in data:
-            data[key] = default
-            changed = True
-    return changed
-
-
-# ---------------------------------------------------------------------------
-# Sub-object repair  (setdefault only — never overwrites existing values)
-# ---------------------------------------------------------------------------
-
-def _fix_event_ref(eref: Any) -> bool:
-    if not isinstance(eref, dict):
-        return False
-    changed = False
-    for key, default in [
-        ("_class", "EventRef"),
-        ("private", False),
-        ("note_list", []),
-        ("citation_list", []),
-        ("attribute_list", []),
-    ]:
-        if key not in eref:
-            eref[key] = default
-            changed = True
-    return changed
-
-
-def _fix_media_ref(mref: Any) -> bool:
-    if not isinstance(mref, dict):
-        return False
-    changed = False
-    for key, default in [
-        ("_class", "MediaRef"),
-        ("private", False),
-        ("note_list", []),
-        ("attribute_list", []),
-        ("citation_list", []),
-        ("rect", None),
-    ]:
-        if key not in mref:
-            mref[key] = default
-            changed = True
-    return changed
-
-
-def _fix_child_ref(cref: Any) -> bool:
-    if not isinstance(cref, dict):
-        return False
-    changed = False
-    for key, default in [
-        ("_class", "ChildRef"),
-        ("private", False),
-        ("note_list", []),
-        ("citation_list", []),
-    ]:
-        if key not in cref:
-            cref[key] = default
-            changed = True
-    return changed
-
-
-def _fix_person_ref(pref: Any) -> bool:
-    if not isinstance(pref, dict):
-        return False
-    changed = False
-    for key, default in [
-        ("_class", "PersonRef"),
-        ("private", False),
-        ("rel", ""),
-        ("note_list", []),
-        ("attribute_list", []),
-        ("citation_list", []),
-    ]:
-        if key not in pref:
-            pref[key] = default
-            changed = True
-    return changed
-
-
-def _fix_address(addr: Any) -> bool:
-    if not isinstance(addr, dict):
-        return False
-    changed = False
-    for key, default in [
-        ("_class", "Address"),
-        ("private", False),
-        ("note_list", []),
-        ("citation_list", []),
-    ]:
-        if key not in addr:
-            addr[key] = default
-            changed = True
-    return changed
-
-
-def _fix_lds_ord(ord_: Any) -> bool:
-    if not isinstance(ord_, dict):
-        return False
-    changed = False
-    for key, default in [
-        ("_class", "LdsOrd"),
-        ("private", False),
-        ("note_list", []),
-        ("citation_list", []),
-    ]:
-        if key not in ord_:
-            ord_[key] = default
-            changed = True
-    return changed
-
-
-def _fix_repo_ref(rref: Any) -> bool:
-    if not isinstance(rref, dict):
-        return False
-    changed = False
-    for key, default in [
-        ("_class", "RepoRef"),
-        ("private", False),
-        ("note_list", []),
-    ]:
-        if key not in rref:
-            rref[key] = default
-            changed = True
-    return changed
-
-
-def _fix_place_name(name: Any) -> Tuple[bool, Any]:
-    """
-    Ensure a PlaceName entry is a proper dict, not a plain string.
-
-    Returns (changed, corrected_value).
-    """
-    if isinstance(name, str):
-        return True, {
-            "_class": "PlaceName", "value": name,
-            "date": _EMPTY_DATE, "lang": "",
-        }
-    if isinstance(name, dict):
-        changed = False
-        for key, default in [
-            ("_class", "PlaceName"), ("value", ""), ("lang", ""), ("date", _EMPTY_DATE),
-        ]:
-            if key not in name:
-                name[key] = default
-                changed = True
-        return changed, name
-    return False, name
-
-
-def _fix_attribute(attr: Any) -> bool:
-    if not isinstance(attr, dict):
-        return False
-    changed = False
-    for key, default in [
-        ("_class", "Attribute"),
-        ("private", False),
-        ("note_list", []),
-        ("citation_list", []),
-    ]:
-        if key not in attr:
-            attr[key] = default
-            changed = True
-    return changed
-
-
-def _fix_list(lst: List, fix_fn) -> bool:
-    changed = False
-    for item in (lst or []):
-        if fix_fn(item):
-            changed = True
-    return changed
-
-
-def _fix_date_dict(d: Any) -> bool:
-    """
-    Ensure a Gramps Date dict's dateval has at least 4 elements.
-
-    Gramps _display_gregorian accesses dateval[2] (year) and dateval[3]
-    (slash_year), causing IndexError if the list is shorter.
-    """
-    if not isinstance(d, dict):
-        return False
-    dv = d.get("dateval")
-    if not isinstance(dv, list) or len(dv) >= 4:
-        return False
-    while len(dv) < 3:
-        dv.append(0)
-    dv.append(False)  # slot 3 is slash_year (bool)
-    d["dateval"] = dv
-    return True
-
-
-def _fix_all_dates(obj: Any) -> bool:
-    """
-    Recursively walk any JSON structure and fix Date dicts with short dateval.
-
-    Covers date fields at any nesting depth (top-level, inside address_list,
-    lds_ord_list, primary_name, etc.).
-    """
-    if isinstance(obj, dict):
-        changed = False
-        if obj.get("_class") == "Date":
-            changed |= _fix_date_dict(obj)
-        for v in obj.values():
-            changed |= _fix_all_dates(v)
-        return changed
-    if isinstance(obj, list):
-        changed = False
-        for item in obj:
-            changed |= _fix_all_dates(item)
-        return changed
-    return False
-
+from gramps_mcp._gramps_schema import OBJECT_CLASS
+from gramps_mcp._gramps_sqlite import _secondaries
+from gramps_mcp._gramps_types import type_name
 
 # ---------------------------------------------------------------------------
 # Per-table repair
 # ---------------------------------------------------------------------------
 
+
 def repair_object(obj_type: str, data: Dict) -> bool:
     """
-    Apply all repairs to a single raw Gramps JSON dict.
+    Complete a single raw Gramps JSON dict in place, at every nesting level.
 
-    Returns True if any field was added.
+    Args:
+        obj_type: Table of the object, e.g. "person".
+        data: Gramps JSON of the object.
+
+    Returns:
+        True if anything was missing or had the wrong form.
     """
-    changed = repair_top_level(obj_type, data)
-
-    # Fix any Date dict with dateval shorter than the required 4 elements.
-    changed |= _fix_all_dates(data)
-
-    # Sub-object repairs (fields must exist after top-level repair populates lists)
-    changed |= _fix_list(data.get("event_ref_list", []), _fix_event_ref)
-    changed |= _fix_list(data.get("media_list", []), _fix_media_ref)
-    changed |= _fix_list(data.get("child_ref_list", []), _fix_child_ref)
-    changed |= _fix_list(data.get("person_ref_list", []), _fix_person_ref)
-    changed |= _fix_list(data.get("address_list", []), _fix_address)
-    changed |= _fix_list(data.get("lds_ord_list", []), _fix_lds_ord)
-    changed |= _fix_list(data.get("reporef_list", []), _fix_repo_ref)
-    changed |= _fix_list(data.get("attribute_list", []), _fix_attribute)
-
-    # Repository: type must be RepositoryType dict, not a plain string
-    if obj_type == "repository":
-        repo_type = data.get("type")
-        if isinstance(repo_type, str):
-            data["type"] = {"_class": "RepositoryType", "value": 0, "string": repo_type}
-            changed = True
-
-    # Note: StyledText.tags required by Gramps deserializer; type must be NoteType dict
-    if obj_type == "note":
-        text = data.get("text")
-        if isinstance(text, dict):
-            note_changed = False
-            if "tags" not in text:
-                text["tags"] = []
-                note_changed = True
-            if "_class" not in text:
-                text["_class"] = "StyledText"
-                note_changed = True
-            if note_changed:
-                changed = True
-        # type stored as plain string by old code → convert to NoteType dict
-        note_type = data.get("type")
-        if isinstance(note_type, str):
-            data["type"] = {"_class": "NoteType", "value": 1, "string": note_type}
-            changed = True
-
-    # Place: primary name and alt_names must be full PlaceName dicts with date
-    if obj_type == "place":
-        primary = data.get("name")
-        if primary is not None:
-            name_changed, fixed_name = _fix_place_name(primary)
-            if name_changed:
-                data["name"] = fixed_name
-                changed = True
-        if data.get("alt_names"):
-            new_alt = []
-            for entry in data["alt_names"]:
-                item_changed, fixed = _fix_place_name(entry)
-                new_alt.append(fixed)
-                if item_changed:
-                    changed = True
-            data["alt_names"] = new_alt
-
-    return changed
+    completed = complete_object(OBJECT_CLASS[obj_type], data, strict=False)
+    if completed == data:
+        return False
+    data.clear()
+    data.update(completed)
+    return True
 
 
-_TABLES = ["person", "family", "event", "citation", "source", "media", "place", "note", "repository"]
+_TABLES = [
+    "person",
+    "family",
+    "event",
+    "citation",
+    "source",
+    "media",
+    "place",
+    "note",
+    "repository",
+]
 
 
 def _load_object(table: str, handle: str, json_data: Any) -> Optional[Dict]:
@@ -385,22 +109,117 @@ def repair_table(
 ) -> Tuple[int, int]:
     """Scan all rows in *table*, repair, write back if changed."""
     rows = conn.execute(
-        f"SELECT handle, json_data FROM {table}"  # noqa: S608
+        f"SELECT handle, json_data, gramps_id FROM {table}"  # noqa: S608
     ).fetchall()
     fixed = 0
-    for row in rows:
-        handle = row[0]
-        data = _load_object(table, handle, row[1])
+    for handle, json_data, gramps_id in rows:
+        data = _load_object(table, handle, json_data)
         if data is None:
             continue
-        if repair_object(table, data):
-            fixed += 1
-            if not dry_run:
+        label = f"{table}/{handle} ({gramps_id})"
+        # Reason: one damaged row must not undo the repair of all others.
+        try:
+            changed = repair_object(table, data)
+            repaired = json.dumps(data, ensure_ascii=False)
+            # Reason: fails for text SQLite cannot store, also in a dry run.
+            repaired.encode()
+            if changed and not dry_run:
                 conn.execute(
                     f"UPDATE {table} SET json_data=? WHERE handle=?",  # noqa: S608
-                    (json.dumps(data, ensure_ascii=False), handle),
+                    (repaired, handle),
                 )
+            problems = find_problems(OBJECT_CLASS[table], data)
+        except Exception as exc:
+            print(f"  WARN: {label}: skipped, {type(exc).__name__}")
+            continue
+        fixed += changed
+        for path, problem in problems:
+            print(f"  WARN: {label}: cannot repair: {path} {problem}")
     return len(rows), fixed
+
+
+def _expected_columns(table: str, handle: str, data: Dict) -> Optional[Dict[str, Any]]:
+    """
+    Return the values the indexed columns of a row should have.
+
+    Args:
+        table: Table name.
+        handle: Handle of the row, for the warning.
+        data: Gramps JSON of the row.
+
+    Returns:
+        Column values, or None if the JSON is too damaged to tell them.
+    """
+    try:
+        columns = _secondaries(table, data)
+        for value in columns.values():
+            str(value).encode()
+    except (AttributeError, TypeError, ValueError):
+        columns = {"json_data": None, "": []}
+    if any(isinstance(value, (dict, list)) for value in columns.values()):
+        print(f"  WARN: {table}/{handle}: columns not checked, the JSON is damaged")
+        return None
+    return columns
+
+
+# Table -> type number an earlier version wrote -> type it stood for
+_FORMER_TYPES: Dict[str, Dict[int, str]] = {
+    "note": {
+        9: "Source Note",
+        10: "Source Reference Note",
+        11: "Citation Note",
+        12: "Event Note",
+        13: "Event Reference Note",
+        20: "Family Note",
+        21: "HTML code",
+    },
+    "repository": {
+        4: "National Archive",
+        5: "Regional Archive",
+        6: "Institutional Archive",
+        7: "Specialty Archive",
+        8: "Published Work",
+        9: "Personal Collection",
+    },
+}
+# Reason: the tools create handles like this, Gramps shorter ones.
+_TOOL_HANDLE = re.compile(r"[0-9a-f]{32}")
+
+
+def list_doubtful_types(conn: sqlite3.Connection) -> List[str]:
+    """
+    List notes and repositories whose type an earlier version may have got wrong.
+
+    Earlier versions used other numbers than Gramps for some types. The number
+    alone does not tell whether it is right, so nothing is changed.
+
+    Args:
+        conn: SQLite connection.
+
+    Returns:
+        One line per object with its ID, the type Gramps shows and the type that
+        may have been meant.
+    """
+    lines = []
+    for table, meant in _FORMER_TYPES.items():
+        rows = conn.execute(
+            f"SELECT handle, gramps_id, json_data FROM {table} "  # noqa: S608
+            "ORDER BY gramps_id"
+        )
+        for handle, gramps_id, json_data in rows:
+            if not _TOOL_HANDLE.fullmatch(str(handle)):
+                continue
+            try:
+                stored = json.loads(json_data)["type"]
+                number, text = stored["value"], stored.get("string")
+            except (AttributeError, KeyError, TypeError, ValueError):
+                continue
+            if not text and isinstance(number, int) and number in meant:
+                lines.append(
+                    f"{table} {gramps_id}: Gramps shows '{type_name(stored)}', "
+                    f"may have been meant as '{meant[number]}'"
+                )
+    return lines
 
 
 def repair_person_secondary_columns(
@@ -421,7 +240,9 @@ def repair_person_secondary_columns(
         data = _load_object("person", handle, jdata)
         if data is None:
             continue
-        columns = _secondaries("person", data)
+        columns = _expected_columns("person", handle, data)
+        if columns is None:
+            continue
         fixed += 1
         if not dry_run:
             conn.execute(
@@ -452,8 +273,10 @@ def repair_family_secondary_columns(
         data = _load_object("family", handle, jdata)
         if data is None:
             continue
-        json_father = data.get("father_handle") or None
-        json_mother = data.get("mother_handle") or None
+        columns = _expected_columns("family", handle, data)
+        if columns is None:
+            continue
+        json_father, json_mother = columns["father_handle"], columns["mother_handle"]
         col_father = col_father or None
         col_mother = col_mother or None
         if col_father == json_father and col_mother == json_mother:
@@ -488,7 +311,10 @@ def _repair_single_ref_column(
         data = _load_object(table, handle, jdata)
         if data is None:
             continue
-        json_val = _secondaries(table, data)[column]
+        columns = _expected_columns(table, handle, data)
+        if columns is None:
+            continue
+        json_val = columns[column]
         if (col_val or None) == (json_val or None):
             continue
         fixed += 1
@@ -541,7 +367,10 @@ def repair_place_secondary_columns(
         data = _load_object("place", handle, jdata)
         if data is None:
             continue
-        json_val = _secondaries("place", data)["enclosed_by"]
+        columns = _expected_columns("place", handle, data)
+        if columns is None:
+            continue
+        json_val = columns["enclosed_by"]
         if col_val == json_val:
             continue
         fixed += 1
@@ -557,6 +386,7 @@ def repair_place_secondary_columns(
 # Entry point
 # ---------------------------------------------------------------------------
 
+
 def main() -> None:
     """Run the repair against the given Gramps SQLite database."""
     parser = argparse.ArgumentParser(
@@ -565,10 +395,13 @@ def main() -> None:
     )
     parser.add_argument("db_path", help="Path to the Gramps sqlite.db file")
     parser.add_argument(
-        "--dry-run", action="store_true",
+        "--dry-run",
+        action="store_true",
         help="Scan and report without writing anything",
     )
     args = parser.parse_args()
+    # Reason: a character the output cannot show must not undo the repair.
+    sys.stdout.reconfigure(errors="backslashreplace")
 
     print(f"{'[DRY RUN] ' if args.dry_run else ''}Repairing: {args.db_path}")
 
@@ -607,8 +440,18 @@ def main() -> None:
             status = "would fix" if args.dry_run else "fixed"
             print(f"  {'references':12s}: scanned {scanned:5d}  {status} {fixed}")
             total_fixed += fixed
+            doubtful = list_doubtful_types(conn)
     finally:
         conn.close()
+
+    if doubtful:
+        print(
+            f"\nType possibly wrong, please check ({len(doubtful)}, nothing changed).\n"
+            "Earlier versions of the tools stored some types under a wrong number.\n"
+            "Records written since the correction are right, but are listed too."
+        )
+        for line in doubtful:
+            print(f"  {line}")
 
     verb = "Would fix" if args.dry_run else "Fixed"
     print(f"\n{verb} {total_fixed} object(s) total.")

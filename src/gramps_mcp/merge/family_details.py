@@ -24,7 +24,7 @@ over, and each value that is dropped is returned, so that it can be reported.
 from copy import deepcopy
 from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from .._gramps_sqlite import _type_str
+from .._gramps_types import type_name
 from .details import (
     _canonical,
     append_to_list,
@@ -95,7 +95,7 @@ def _type_text(value: Any, type_class: str) -> str:
     if isinstance(value, dict):
         if value.get("value") is None and not value.get("string"):
             return ""
-        value = _type_str({**value, "_class": type_class})
+        value = type_name({**value, "_class": type_class})
     # Reason: a custom type without a text says nothing, either.
     return "" if value in (None, "Unknown", "Custom") else value
 

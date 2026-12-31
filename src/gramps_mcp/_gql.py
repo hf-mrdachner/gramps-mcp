@@ -169,6 +169,9 @@ def _resolve(obj: Any, path: str) -> Optional[Any]:
         else:
             if i == 0 and isinstance(current, dict) and part not in current:
                 raise GrampsAPIError(f"Unrecognized property in GQL query: '{part}'")
+            if part == "string" and isinstance(current, str):
+                # Reason: types are plain names here, but objects in Gramps Web.
+                continue
             current = current.get(part) if isinstance(current, dict) else None
 
     return current

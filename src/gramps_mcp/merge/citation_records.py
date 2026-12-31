@@ -29,7 +29,7 @@ import sqlite3
 from copy import deepcopy
 from typing import Dict, List, Tuple
 
-from .._gramps_sqlite import _type_str
+from .._gramps_types import type_name
 from ..handlers.citation_handler import CONFIDENCE_LABELS
 from ..privacy import LocalPrivacy
 from .backlinks import move_note_links
@@ -160,7 +160,7 @@ def _describe_record(privacy: LocalPrivacy, table: str, obj: dict) -> str:
         One line for the user.
     """
     names = {
-        "event": lambda: _type_str(obj.get("type")) or "?",
+        "event": lambda: type_name(obj.get("type")) or "?",
         "person": lambda: privacy.name(obj),
         "place": lambda: (obj.get("name") or {}).get("value") or "?",
         "source": lambda: obj.get("title") or "?",

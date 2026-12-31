@@ -57,7 +57,13 @@ class PlaceSaveParams(BaseModel):
         None, description="Place name object with 'value' field"
     )
     code: Optional[str] = Field(None, description="Place code")
-    alt_loc: Optional[List[dict]] = Field(None, description="Alternative locations")
+    alt_loc: Optional[List[dict]] = Field(
+        None,
+        description=(
+            "Alternative locations: objects with any of the texts street, locality, "
+            "city, county, state, country, postal, phone, parish"
+        ),
+    )
     place_type: str = Field(..., description="Place type")
     placeref_list: Optional[List[dict]] = Field(
         None, description="List of place references"
@@ -110,8 +116,8 @@ class PlaceSaveParams(BaseModel):
             text = name.get("value")
             if not isinstance(text, str) or not text.strip():
                 raise ValueError(f"needs a non-empty string value: {entry!r}")
-            # Reason: _denorm_date turns a non-dict into an empty date, so a string
-            # date would be lost while the tool still reported success.
+            # Reason: Gramps Web needs an object. The SQLite backend would keep a
+            # string, but only as a text without a date.
             if "date" in name and not isinstance(name["date"], dict):
                 raise ValueError(f"date must be an object: {entry!r}")
             names.append({**name, "_class": "PlaceName"})

@@ -53,7 +53,7 @@ def _add_citation(
     page: str,
     confidence: int = 2,
 ):
-    from gramps_mcp._gramps_sqlite import _denorm_date
+    from gramps_mcp._gramps_objects import complete_object
 
     data = {
         "_class": "Citation",
@@ -62,7 +62,7 @@ def _add_citation(
         "page": page,
         "confidence": confidence,
         "source_handle": source_handle,
-        "date": _denorm_date({}),
+        "date": complete_object("Date", {}),
         "note_list": [],
         "media_list": [],
         "attribute_list": [],

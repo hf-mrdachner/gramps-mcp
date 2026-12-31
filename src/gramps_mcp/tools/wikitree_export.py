@@ -28,7 +28,7 @@ from typing import Dict, List, Optional, Tuple
 from mcp.types import TextContent
 
 from ..client import GrampsAPIError, get_client
-from .._gramps_sqlite import EVENT_TYPE as _EVENT_TYPE
+from .._gramps_types import EVENT_TYPE as _EVENT_TYPE
 from .._vital_events import biography_births_and_deaths
 from ..privacy import LIVING, LocalPrivacy, is_privacy_mode, person_name, year_only_date
 

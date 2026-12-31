@@ -94,3 +94,23 @@ class TestUnrecognizedFieldRaises:
     def test_unrecognized_field_raises_even_in_or_expression(self):
         with pytest.raises(GrampsAPIError):
             gql_match(_FAMILY, "nonexistent_field = 'x' or gramps_id = 'F0001'")
+
+
+class TestTypes:
+    """Types are plain names locally, but queries for Gramps Web use .string."""
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "attribute_list[0].type.string = Nickname",
+            "attribute_list[0].type = Nickname",
+            "type.string ~ birth",
+        ],
+    )
+    def test_name_of_a_type(self, query):
+        obj = {"type": "Birth", "attribute_list": [{"type": "Nickname"}]}
+
+        assert gql_match(obj, query) is True
+
+    def test_other_type_does_not_match(self):
+        assert gql_match({"type": "Birth"}, "type.string = Death") is False

@@ -379,8 +379,8 @@ def repair_references(conn: sqlite3.Connection, dry_run: bool) -> Tuple[int, int
     """
     Correct the reference rows of a whole tree, like Rebuild Reference Maps.
 
-    Rows of objects with damaged JSON, and of classes this module does not know,
-    are not touched.
+    Rows of objects with damaged JSON, with a handle SQLite cannot store, and of
+    classes this module does not know, are not touched.
 
     Args:
         conn: SQLite connection (transaction managed by caller).
@@ -415,6 +415,10 @@ def repair_references(conn: sqlite3.Connection, dry_run: bool) -> Tuple[int, int
                 (handle,),
             )
             expected = [(obj_class, *target) for target in references(obj)]
+            try:
+                "".join(str(row[2]) for row in expected).encode()
+            except UnicodeEncodeError:
+                continue
             if sorted(map(tuple, rows), key=repr) == sorted(expected, key=repr):
                 continue
             fixed += 1

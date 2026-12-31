@@ -89,6 +89,7 @@ async def format_family_detail(client, tree_id: str, handle: str) -> str:
     if children:
         result += "\nCHILDREN:\n"
         for child in children:
+            child_living = await privacy.living(child)
             child = await redact_if_living(child, client, tree_id)
             child_name = _extract_person_name(child)
             child_gender = _get_gender_letter(child.get("gender", 2))
@@ -107,6 +108,9 @@ async def format_family_detail(client, tree_id: str, handle: str) -> str:
                 rel_parts.append(f"Mutter: {mrel}")
             elif mrel not in ("Birth", "None", "") and mrel == frel:
                 rel_parts = [frel]  # both same non-Birth → show once
+            if child_living:
+                # Reason: how a living person came into the family is private.
+                rel_parts = []
             rel_str = f" [{', '.join(rel_parts)}]" if rel_parts else ""
             result += f"- {child_name} ({child_gender}) - {child_id} - {dates}{rel_str}\n"
 
@@ -115,8 +119,13 @@ async def format_family_detail(client, tree_id: str, handle: str) -> str:
         "Married": "Verheiratet", "Unmarried": "Unverheiratet",
         "Civil Union": "Eingetragene Partnerschaft", "Unknown": "Unbekannt",
     }
-    rel_type_raw = family_data.get("type", "Married") or "Married"
+    rel_type_raw = (
+        family_data.get("relationship") or family_data.get("type") or "Unknown"
+    )
     rel_label = _fam_rel.get(rel_type_raw, rel_type_raw)
+    if await privacy.couple_living(family_data):
+        # Reason: the type may be any text about the couple.
+        rel_label = LIVING
     result += f"\n{rel_label}:\n"
 
     event_ref_list = family_data.get("event_ref_list", [])

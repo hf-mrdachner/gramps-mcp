@@ -27,7 +27,7 @@ import sqlite3
 from copy import deepcopy
 from typing import List, Tuple
 
-from .._gramps_sqlite import _type_str
+from .._gramps_types import type_name
 from ..privacy import LIVING, LocalPrivacy, is_privacy_mode, redact_event
 from .backlinks import move_note_links
 from .details import get_entries, get_list, ref_target, replace_reference, type_key
@@ -57,7 +57,7 @@ def _value_text(conn: sqlite3.Connection, name: str, event: dict) -> str:
     if event.get("living") and name != "type":
         return LIVING
     if name == "type":
-        return _type_str(value)
+        return type_name(value)
     if name == "place":
         place = LocalPrivacy(conn).get("place", value) or {}
         title = (place.get("name") or {}).get("value") or place.get("title") or "?"

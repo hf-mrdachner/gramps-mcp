@@ -227,10 +227,11 @@ class TestSubObjectAttributeList:
         item = result["media_list"][0]
         assert "attribute_list" in item, f"MediaRef missing attribute_list: {item}"
 
-    def test_person_ref_has_attribute_list(self):
+    def test_person_ref_has_no_attribute_list(self):
         result = _build("person", {"person_ref_list": [{"ref": "h_p", "rel": "DNA"}]})
         item = result["person_ref_list"][0]
-        assert "attribute_list" in item, f"PersonRef missing attribute_list: {item}"
+        # Reason: PersonRef has no attributes in Gramps.
+        assert "attribute_list" not in item
 
     def test_family_event_ref_has_attribute_list(self):
         result = _build("family", {"event_ref_list": [{"ref": "h_event"}]})

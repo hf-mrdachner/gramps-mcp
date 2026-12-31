@@ -13,7 +13,8 @@ import time
 import pytest
 from gramps_schema import SCHEMA as _SCHEMA
 
-from gramps_mcp._gramps_sqlite import GrampsSqliteDB, _load_sqlite, _denorm_date
+from gramps_mcp._gramps_objects import complete_object
+from gramps_mcp._gramps_sqlite import GrampsSqliteDB, _load_sqlite
 
 # ---------------------------------------------------------------------------
 # Test data — Gramps JSON format
@@ -31,7 +32,7 @@ _BIRTH_JANE = {"_class": "Date", "calendar": 0, "modifier": 0, "quality": 0,
 _MARRIAGE_DATE = {"_class": "Date", "calendar": 0, "modifier": 0, "quality": 0,
                   "dateval": [20, 4, 1975, False], "text": "", "sortval": 0,
                   "newyear": 0, "format": None}
-_EMPTY_DATE = _denorm_date({})
+_EMPTY_DATE = complete_object("Date", {})
 
 
 def _name(first, surname, name_type=2):

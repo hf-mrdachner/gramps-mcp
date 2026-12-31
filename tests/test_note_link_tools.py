@@ -14,7 +14,8 @@ import pytest
 from gramps_schema import SCHEMA as _SCHEMA
 from mcp.types import TextContent
 
-from gramps_mcp._gramps_sqlite import NOTE_TYPE, GrampsSqliteDB
+from gramps_mcp._gramps_sqlite import GrampsSqliteDB
+from gramps_mcp._gramps_types import NOTE_TYPE
 from gramps_mcp.client import GrampsAPIError
 
 

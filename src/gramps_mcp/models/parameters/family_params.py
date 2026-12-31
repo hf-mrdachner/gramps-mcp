@@ -26,9 +26,9 @@ API calls supported in this category:
 - GET_FAMILY_TIMELINE: Get the timeline for all the people in a specific family
 """
 
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 
 class FamilySaveParams(BaseModel):
@@ -51,6 +51,14 @@ class FamilySaveParams(BaseModel):
         None,
         description="Mother's Gramps ID (e.g. 'I0002'). Alternative to mother_handle.",
     )
+    relationship: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("relationship", "type"),
+        description=(
+            "Relationship of the parents: 'Married', 'Unmarried', 'Civil Union', "
+            "'Unknown' or any own text. A new family without it is 'Unknown'"
+        ),
+    )
     child_handles: Optional[List[str]] = Field(
         None, description="List of child handles"
     )
@@ -59,15 +67,34 @@ class FamilySaveParams(BaseModel):
         description="List of child Gramps IDs (e.g. ['I0003']). Alternative to child_handles.",
     )
     event_ref_list: Optional[List[dict]] = Field(
-        None, description="List of event references"
+        None,
+        description=(
+            "List of event references: {'ref': event handle, 'role': name}. "
+            "The role is 'Family' if omitted"
+        ),
     )
     note_list: Optional[List[str]] = Field(None, description="List of note handles")
     urls: Optional[List[dict]] = Field(
-        None, description="List of URLs associated with the family"
+        None,
+        description=(
+            "Not shown by Gramps Desktop, whose families have no URLs. Use a note "
+            "or the URLs of a person instead"
+        ),
     )
     media_list: Optional[List[dict]] = Field(
-        None, description="List of media references"
+        None,
+        description=(
+            "List of media references: {'ref': media handle}, optional 'rect', "
+            "'citation_list', 'note_list', 'attribute_list'"
+        ),
     )
+
+    def model_dump(self, **kwargs: Any) -> Dict[str, Any]:
+        """Convert to API format, in which the relationship is called type."""
+        data = super().model_dump(**kwargs)
+        if "relationship" in data:
+            data["type"] = data.pop("relationship")
+        return data
 
 
 class FamilyTimelineParams(BaseModel):
