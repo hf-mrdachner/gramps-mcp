@@ -19,7 +19,7 @@ Family detail handler for Gramps MCP operations.
 """
 
 from ..models.api_calls import ApiCalls
-from ..privacy import LIVING, PrivacyFilter, redact_if_living
+from ..privacy import LIVING, PrivacyFilter, redact_if_living, redact_person
 from .date_handler import format_date
 from .note_handler import note_preview
 from .place_handler import format_place
@@ -59,7 +59,7 @@ async def format_family_detail(client, tree_id: str, handle: str) -> str:
         father_gender = _get_gender_letter(father.get("gender", 2))
         father_id = father.get("gramps_id", "")
         father_birth, father_death = await _get_birth_death_dates(
-            client, tree_id, father
+            client, tree_id, father, privacy
         )
         dates = ", ".join(filter(None, [father_birth, father_death]))
         result += f"Father: {father_name} ({father_gender}) - {father_id} - {dates}\n"
@@ -71,7 +71,7 @@ async def format_family_detail(client, tree_id: str, handle: str) -> str:
         mother_gender = _get_gender_letter(mother.get("gender", 2))
         mother_id = mother.get("gramps_id", "")
         mother_birth, mother_death = await _get_birth_death_dates(
-            client, tree_id, mother
+            client, tree_id, mother, privacy
         )
         dates = ", ".join(filter(None, [mother_birth, mother_death]))
         result += f"Mother: {mother_name} ({mother_gender}) - {mother_id} - {dates}\n"
@@ -95,7 +95,7 @@ async def format_family_detail(client, tree_id: str, handle: str) -> str:
             child_id = child.get("gramps_id", "")
             child_handle = child.get("handle", "")
             child_birth, child_death = await _get_birth_death_dates(
-                client, tree_id, child
+                client, tree_id, child, privacy
             )
             dates = ", ".join(filter(None, [child_birth, child_death]))
             # Show relationship type only when not standard Birth
@@ -277,7 +277,9 @@ def _get_gender_letter(gender: int) -> str:
     return {0: "F", 1: "M", 2: "U"}.get(gender, "U")
 
 
-async def _get_birth_death_dates(client, tree_id: str, person_data: dict) -> tuple:
+async def _get_birth_death_dates(
+    client, tree_id: str, person_data: dict, privacy: PrivacyFilter
+) -> tuple:
     """Get birth and death dates with places for a person."""
     person_handle = person_data.get("handle", "")
     if not person_handle:
@@ -291,12 +293,12 @@ async def _get_birth_death_dates(client, tree_id: str, person_data: dict) -> tup
             handle=person_handle,
             params={"extend": "all"},
         )
-        full_person_data = await redact_if_living(full_person_data, client, tree_id)
+        if await privacy.living(full_person_data):
+            full_person_data = redact_person(full_person_data)
 
         birth_info = ""
         death_info = ""
 
-        privacy = PrivacyFilter(client, tree_id)
         birth_event, death_event = await privacy.birth_and_death(full_person_data)
         if birth_event:
             birth_date = format_date(birth_event.get("date", {}))

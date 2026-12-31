@@ -118,14 +118,16 @@ async def format_person(client, tree_id: str, handle: str) -> str:
 
         # Events (include all events)
         event_list = []
-        for i, event_ref in enumerate(event_ref_list):
-            if i < len(events):
-                event = events[i]
+        # Reason: not by position, because events that do not exist are left out.
+        by_handle = {event.get("handle"): event for event in events if event}
+        for event_ref in filter(None, event_ref_list):
+            event = by_handle.get(event_ref.get("ref", ""))
+            if event:
                 event_type = event.get("type", "")
                 event_gramps_id = event.get("gramps_id", "")
 
                 # Get role from event_ref
-                role = event_ref.get("role", "") if isinstance(event_ref, dict) else ""
+                role = event_ref.get("role", "")
                 if role:
                     event_list.append(f"{event_type}, {role} ({event_gramps_id})")
                 else:

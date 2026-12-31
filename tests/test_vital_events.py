@@ -15,6 +15,7 @@ import pytest
 from gramps_mcp._gramps_db import GrampsXmlDB, _parse_xml
 from gramps_mcp._vital_events import own_birth_and_death
 from gramps_mcp.direct_client import GrampsDirectClient
+from gramps_mcp.handlers.family_detail_handler import format_family_detail
 from gramps_mcp.handlers.person_detail_handler import format_person_detail
 from gramps_mcp.handlers.person_handler import format_person
 from gramps_mcp.models.api_calls import ApiCalls
@@ -234,10 +235,64 @@ async def test_burial_is_not_shown_as_death_on_sqlite(tree):
     assert "Died:" not in await _show("get_person")
 
 
-async def test_biography_keeps_the_birth_as_a_child(tree):
-    """The role Child tells that it is the person's own birth."""
-    _change(tree, "person", "h_pe_john", event_ref_list=[_eref("h_ev_birth_john", 14)])
+def _custom(handle, name):
+    """Reference an event with a custom role."""
+    role = {"_class": "EventRoleType", "value": 0, "string": name}
+    return {**_eref(handle), "role": role}
+
+
+@pytest.mark.parametrize("private", ["true", "false"])
+@pytest.mark.parametrize(
+    "ref,born_line",
+    [
+        (_eref("h_ev_birth_john", 14), True),  # Child
+        (_eref("h_ev_birth_john", 15), True),  # Multiple birth
+        # May mean midwife: the biography keeps it, the Born line does not
+        (_custom("h_ev_birth_john", "Kind"), False),
+    ],
+)
+async def test_birth_without_the_role_primary(
+    tree, monkeypatch, ref, born_line, private
+):
+    monkeypatch.setenv("GRAMPS_PRIVACY_MODE", private)
+    _change(tree, "person", "h_pe_john", event_ref_list=[ref, _eref("h_ev_death_john")])
     assert "was born on 15 June 1950" in await _show("biography")
+    assert ("Born: 15 June 1950" in await _show("get_person")) is born_line
+    assert ("1950" in await _show("ancestors")) is born_line
+
+
+@pytest.mark.parametrize(
+    "ref", [_eref("h_ev_birth_jane", 15), _custom("h_ev_birth_jane", "Hebamme")]
+)
+async def test_fallback_goes_through_the_privacy_filter(tree, monkeypatch, ref):
+    monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
+    _change(tree, "person", "h_pe_john", event_ref_list=[ref, _eref("h_ev_death_john")])
+    for place in PLACES:
+        text = await _show(place)
+        assert "1952" not in text and "Secretville" not in text, text
+
+
+@pytest.mark.parametrize("role", [2, 7, 10, 11, 12, 13])
+async def test_biography_leaves_out_births_of_others(tree, role):
+    _change(
+        tree, "person", "h_pe_john", event_ref_list=[_eref("h_ev_birth_jane", role)]
+    )
+    assert "born" not in await _show("biography")
+
+
+async def test_primary_birth_excludes_the_fallback(tree):
+    refs = [_custom("h_ev_birth_jane", "Hebamme"), _eref("h_ev_birth_john")]
+    _change(tree, "person", "h_pe_john", event_ref_list=refs)
+    text = await _show("biography")
+    assert "1950" in text and "1952" not in text, text
+
+
+@pytest.mark.parametrize("first", [None, _eref("gone", FATHER)])
+async def test_events_line_keeps_the_roles(tree, first):
+    refs = [first, _eref("h_ev_birth_jane", FATHER), _eref("h_ev_death_john")]
+    _change(tree, "person", "h_pe_john", event_ref_list=refs)
+    text = await _show("find_person")
+    assert "Events: Birth, Father (E0003), Death, Primary (E0002)\n" in text, text
 
 
 # ---------------------------------------------------------------------------
@@ -363,3 +418,29 @@ async def test_web_backend(monkeypatch, show, private):
     text = await show(_Web("Primary"), "t", "f")
     shown = "[Living]" if private == "true" else "30 November 1952"
     assert f"Born: {shown} - " in text
+
+
+class _WebFamily(_Web):
+    """The same father and child as a family; counts the living checks."""
+
+    def __init__(self):
+        super().__init__("Primary")
+        self.checks = []
+
+    async def make_api_call(self, api_call, params=None, tree_id="", handle=""):
+        if api_call is ApiCalls.GET_LIVING:
+            self.checks.append(handle)
+        if api_call is ApiCalls.GET_FAMILY:
+            return {"extended": {"father": self.father, "children": [self.child]}}
+        if api_call is ApiCalls.GET_PERSON and handle == "c":
+            return {**self.child, "extended": {"events": [self.event]}}
+        return await super().make_api_call(api_call, params, tree_id, handle)
+
+
+async def test_web_living_checks_are_shared(monkeypatch):
+    monkeypatch.setenv("GRAMPS_PRIVACY_MODE", "true")
+    client = _WebFamily()
+    text = await format_family_detail(client, "t", "x")
+    assert "1952" not in text
+    # Once for the name and once for everything else
+    assert sorted(client.checks) == ["c", "c", "f", "f"]
