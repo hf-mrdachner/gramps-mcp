@@ -22,7 +22,7 @@ dict matching the structure expected by Gramps Web API responses.
 No IO, no side effects, no external dependencies beyond the stdlib.
 """
 
-from typing import Dict
+from typing import Dict, List
 
 # ---------------------------------------------------------------------------
 # XML helpers
@@ -138,16 +138,76 @@ def _find_date(el) -> Dict:
 # ---------------------------------------------------------------------------
 
 
+def _hlinks(el, child_tag: str) -> List[str]:
+    """Return the handles that the child elements with this tag refer to."""
+    return [c.get("hlink", "") for c in el if _tag(c) == child_tag]
+
+
+def _note_and_citation_refs(el) -> Dict:
+    """Return the ``note_list`` and ``citation_list`` of any element."""
+    return {
+        "note_list": _hlinks(el, "noteref"),
+        "citation_list": _hlinks(el, "citationref"),
+    }
+
+
+def _parse_attributes(el) -> List[Dict]:
+    """Parse the ``<attribute>`` children of an element."""
+    return [
+        {
+            "type": c.get("type", ""),
+            "value": c.get("value", ""),
+            **_note_and_citation_refs(c),
+        }
+        for c in el
+        if _tag(c) == "attribute"
+    ]
+
+
+def _parse_event_refs(el) -> List[Dict]:
+    """Parse the ``<eventref>`` children of a person or family, in order."""
+    return [
+        {
+            "ref": c.get("hlink", ""),
+            "role": c.get("role", ""),
+            "attribute_list": _parse_attributes(c),
+            **_note_and_citation_refs(c),
+        }
+        for c in el
+        if _tag(c) == "eventref"
+    ]
+
+
+def _parse_media_refs(el) -> List[Dict]:
+    """Parse the media references of an element."""
+    # DTD: objref* — media object references (tag is <objref>, not <mediaref>)
+    return [
+        {
+            "ref": c.get("hlink", ""),
+            "attribute_list": _parse_attributes(c),
+            **_note_and_citation_refs(c),
+        }
+        for c in el
+        if _tag(c) == "objref"
+    ]
+
+
+def _parse_lds_ords(el) -> List[Dict]:
+    """Parse the ``<lds_ord>`` children; only their notes and citations are kept."""
+    return [_note_and_citation_refs(c) for c in el if _tag(c) == "lds_ord"]
+
+
 def _parse_name(name_el) -> Dict:
     """
-    Parse a ``<name>`` element into a primary_name dict.
+    Parse a ``<name>`` element into a name dict.
 
     Args:
         name_el: ``<name>`` XML element.
 
     Returns:
         Dict with keys: ``first_name``, ``surname_list``, ``suffix``,
-        ``title``, ``call``, ``nick``, ``type``.
+        ``title``, ``call``, ``nick``, ``type``, ``note_list``,
+        ``citation_list``.
     """
     children = {_tag(c): c for c in name_el}
 
@@ -195,6 +255,7 @@ def _parse_name(name_el) -> Dict:
         "call": call,
         "nick": nick,
         "type": name_el.get("type", "Birth Name"),
+        **_note_and_citation_refs(name_el),
     }
 
 
@@ -207,7 +268,8 @@ def _parse_address(el) -> Dict:
 
     Returns:
         Dict with keys: ``street``, ``locality``, ``city``, ``county``,
-        ``state``, ``country``, ``postal``, ``phone``, ``date``, ``note_list``.
+        ``state``, ``country``, ``postal``, ``phone``, ``date``, ``note_list``,
+        ``citation_list``.
     """
     return {
         "street": _text(el, "street"),
@@ -219,7 +281,7 @@ def _parse_address(el) -> Dict:
         "postal": _text(el, "postal"),
         "phone": _text(el, "phone"),
         "date": _find_date(el),
-        "note_list": [c.get("hlink", "") for c in el if _tag(c) == "noteref"],
+        **_note_and_citation_refs(el),
     }
 
 
@@ -234,11 +296,12 @@ def _parse_person(el, events_by_handle: Dict) -> Dict:
 
     Returns:
         Dict with keys: ``handle``, ``gramps_id``, ``change``, ``gender``,
-        ``primary_name``, ``birth_ref_index``, ``death_ref_index``,
-        ``burial_as_death``,
+        ``primary_name``, ``alternate_names``, ``birth_ref_index``,
+        ``death_ref_index``, ``burial_as_death``,
         ``event_ref_list``, ``family_list``, ``parent_family_list``,
         ``note_list``, ``citation_list``, ``media_list``, ``urls``,
-        ``address_list``.
+        ``address_list``, ``attribute_list``, ``person_ref_list``,
+        ``lds_ord_list``.
     """
     handle = el.get("handle", "")
     gramps_id = el.get("id", "")
@@ -260,10 +323,7 @@ def _parse_person(el, events_by_handle: Dict) -> Dict:
     }
 
     # Event refs (preserve order — used for birth/death index)
-    event_refs = [c for c in el if _tag(c) == "eventref"]
-    event_ref_list = [
-        {"ref": c.get("hlink", ""), "role": c.get("role", "")} for c in event_refs
-    ]
+    event_ref_list = _parse_event_refs(el)
 
     # Birth and death ref indices — look up event types from the pre-built index
     birth_ref_index = -1
@@ -279,14 +339,8 @@ def _parse_person(el, events_by_handle: Dict) -> Dict:
             death_ref_index = i
 
     # Family links
-    parentin = [c.get("hlink", "") for c in el if _tag(c) == "parentin"]
-    childof = [c.get("hlink", "") for c in el if _tag(c) == "childof"]
-
-    # Attached objects
-    note_list = [c.get("hlink", "") for c in el if _tag(c) == "noteref"]
-    citation_list = [c.get("hlink", "") for c in el if _tag(c) == "citationref"]
-    # DTD: objref* — media object references (tag is <objref>, not <mediaref>)
-    media_list = [{"ref": c.get("hlink", "")} for c in el if _tag(c) == "objref"]
+    parentin = _hlinks(el, "parentin")
+    childof = _hlinks(el, "childof")
 
     urls = []
     for u in [c for c in el if _tag(c) == "url"]:
@@ -299,6 +353,15 @@ def _parse_person(el, events_by_handle: Dict) -> Dict:
         )
 
     address_list = [_parse_address(c) for c in el if _tag(c) == "address"]
+    person_ref_list = [
+        {
+            "ref": c.get("hlink", ""),
+            "rel": c.get("rel", ""),
+            **_note_and_citation_refs(c),
+        }
+        for c in el
+        if _tag(c) == "personref"
+    ]
 
     return {
         "gramps_id": gramps_id,
@@ -306,17 +369,20 @@ def _parse_person(el, events_by_handle: Dict) -> Dict:
         "change": int(el.get("change", "0") or "0"),
         "gender": gender,
         "primary_name": primary_name,
+        "alternate_names": [_parse_name(n) for n in name_els if n is not name_el],
         "birth_ref_index": birth_ref_index,
         "death_ref_index": death_ref_index,
         "burial_as_death": True,  # shown as the death if none is recorded
         "event_ref_list": event_ref_list,
         "family_list": parentin,        # families where this person is spouse/parent
         "parent_family_list": childof,  # families where this person is a child
-        "note_list": note_list,
-        "citation_list": citation_list,
-        "media_list": media_list,
+        **_note_and_citation_refs(el),
+        "media_list": _parse_media_refs(el),
         "urls": urls,
         "address_list": address_list,
+        "attribute_list": _parse_attributes(el),
+        "person_ref_list": person_ref_list,
+        "lds_ord_list": _parse_lds_ords(el),
     }
 
 
@@ -329,7 +395,8 @@ def _parse_event(el) -> Dict:
 
     Returns:
         Dict with keys: ``handle``, ``gramps_id``, ``change``, ``type``,
-        ``date``, ``place``, ``description``, ``note_list``, ``citation_list``.
+        ``date``, ``place``, ``description``, ``note_list``, ``citation_list``,
+        ``media_list``, ``attribute_list``.
     """
     handle = el.get("handle", "")
     gramps_id = el.get("id", "")
@@ -349,8 +416,9 @@ def _parse_event(el) -> Dict:
         "date": date,
         "place": place,
         "description": description,
-        "note_list": [c.get("hlink", "") for c in el if _tag(c) == "noteref"],
-        "citation_list": [c.get("hlink", "") for c in el if _tag(c) == "citationref"],
+        **_note_and_citation_refs(el),
+        "media_list": _parse_media_refs(el),
+        "attribute_list": _parse_attributes(el),
     }
 
 
@@ -365,7 +433,8 @@ def _parse_family(el) -> Dict:
         Dict with keys: ``handle``, ``gramps_id``, ``change``,
         ``father_handle``, ``mother_handle``, ``child_ref_list``,
         ``event_ref_list``, ``relationship``, ``note_list``,
-        ``citation_list``, ``media_list``.
+        ``citation_list``, ``media_list``, ``attribute_list``,
+        ``lds_ord_list``.
     """
     handle = el.get("handle", "")
     gramps_id = el.get("id", "")
@@ -383,15 +452,10 @@ def _parse_family(el) -> Dict:
             "ref": c.get("hlink", ""),
             "frel": c.get("frel", "Birth"),
             "mrel": c.get("mrel", "Birth"),
+            **_note_and_citation_refs(c),
         }
         for c in el
         if _tag(c) == "childref"
-    ]
-
-    event_ref_list = [
-        {"ref": c.get("hlink", ""), "role": c.get("role", "")}
-        for c in el
-        if _tag(c) == "eventref"
     ]
 
     return {
@@ -401,9 +465,10 @@ def _parse_family(el) -> Dict:
         "father_handle": father_handle,
         "mother_handle": mother_handle,
         "child_ref_list": child_ref_list,
-        "event_ref_list": event_ref_list,
+        "event_ref_list": _parse_event_refs(el),
         "relationship": relationship,
-        "note_list": [c.get("hlink", "") for c in el if _tag(c) == "noteref"],
-        "citation_list": [c.get("hlink", "") for c in el if _tag(c) == "citationref"],
-        "media_list": [{"ref": c.get("hlink", "")} for c in el if _tag(c) == "objref"],
+        **_note_and_citation_refs(el),
+        "media_list": _parse_media_refs(el),
+        "attribute_list": _parse_attributes(el),
+        "lds_ord_list": _parse_lds_ords(el),
     }

@@ -133,17 +133,27 @@ def _event_owners(
     return owners or entries
 
 
-def _note_handles(obj) -> List[str]:
-    """Return the notes attached to an object or to anything nested in it."""
+def nested_handles(obj, field: str) -> List[str]:
+    """
+    Return the handles in a field of an object and of everything nested in it.
+
+    Args:
+        obj: Gramps object, or any value inside it.
+        field (str): "note_list" or "citation_list".
+
+    Returns:
+        List[str]: The handles, repeated if they are attached more than once.
+    """
     handles: List[str] = []
     values = obj
     if isinstance(obj, dict):
-        # Reason: names, addresses, attributes and references have own notes.
-        handles += _refs(obj.get("note_list"))
-        values = [v for k, v in obj.items() if k != "note_list"]
+        # Reason: names, addresses, attributes and references have own notes
+        # and citations.
+        handles += _refs(obj.get(field))
+        values = [v for k, v in obj.items() if k != field]
     for value in values:
         if value and isinstance(value, (dict, list)):
-            handles += _note_handles(value)
+            handles += nested_handles(value, field)
     return handles
 
 
@@ -184,7 +194,7 @@ class _OwnerIndex:
                 entry = (table, {k: obj[k] for k in _INDEXED_FIELDS if k in obj})
                 for handle in _refs(obj.get("event_ref_list")):
                     self.events.setdefault(handle, []).append(entry)
-                for handle in _note_handles(obj):
+                for handle in nested_handles(obj, "note_list"):
                     self.notes.setdefault(handle, []).append(entry)
         self.cleared = evidence.cleared()
         if not self.damaged:
@@ -194,7 +204,7 @@ class _OwnerIndex:
         for table in ("source", "citation", "place", "media", "repository"):
             for obj in load(table):
                 if not isinstance(obj, str):
-                    self.public_notes.update(_note_handles(obj))
+                    self.public_notes.update(nested_handles(obj, "note_list"))
 
     def in_damaged_record(self, handle: str) -> bool:
         """Return True if a damaged person, family or event mentions the handle."""

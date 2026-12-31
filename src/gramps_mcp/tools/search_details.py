@@ -35,7 +35,7 @@ from ..handlers.person_detail_handler import format_person_detail
 from ..handlers.place_handler import format_place
 from ..handlers.url_utils import url_description
 from ..models.api_calls import ApiCalls
-from ..privacy import LIVING, PrivacyFilter
+from ..privacy import LIVING, PrivacyFilter, nested_handles
 from .search_basic import with_client
 
 logger = logging.getLogger(__name__)
@@ -288,8 +288,9 @@ async def get_place_tool(client, arguments: Dict) -> List[TextContent]:
 async def get_note_tool(client, arguments: Dict) -> List[TextContent]:
     """
     Get full note text by gramps_id and find which persons/families have it linked.
-    Scans all persons and families — fact-based, no guessing. Notes attached only to
-    other object types (events, citations, sources, places, media) are not found here.
+    Scans all persons and families including their names, attributes and references —
+    fact-based, no guessing. Notes attached only to other object types (events,
+    citations, sources, places, media) are not found here.
     """
     try:
         from ..gramps_id import resolve_handles
@@ -325,13 +326,13 @@ async def get_note_tool(client, arguments: Dict) -> List[TextContent]:
 
         found = []
         for person in all_persons:
-            if handle in person.get("note_list", []):
+            if handle in nested_handles(person, "note_list"):
                 name = await privacy.name(person, "?")
                 pid = person.get("gramps_id", "")
                 found.append(f"* Person: {name} ({pid})")
 
         for family in all_families:
-            if handle in family.get("note_list", []):
+            if handle in nested_handles(family, "note_list"):
                 fid = family.get("gramps_id", "")
                 found.append(f"* Familie: {fid}")
 
@@ -353,9 +354,9 @@ async def get_citation_tool(client, arguments: Dict) -> List[TextContent]:
     Get citation details: page, date, confidence, source, and attributes
     (including _APID, used by Ancestry-style record resolution). Also finds
     which persons/families/events reference this citation.
-    Scans all persons/families/events — fact-based, no guessing. Citations
-    attached only to other object types (media, places, sources, repositories)
-    are not found by this scan.
+    Scans all persons/families/events including their names, attributes and
+    references — fact-based, no guessing. Citations attached only to other object
+    types (media, places, sources, repositories) are not found by this scan.
     """
     try:
         from ..gramps_id import resolve_handles
@@ -463,16 +464,16 @@ async def get_citation_tool(client, arguments: Dict) -> List[TextContent]:
 
         found = []
         for person in all_persons:
-            if handle in person.get("citation_list", []):
+            if handle in nested_handles(person, "citation_list"):
                 name = await privacy.name(person, "?")
                 pid = person.get("gramps_id", "")
                 found.append(f"* Person: {name} ({pid})")
         for family in all_families:
-            if handle in family.get("citation_list", []):
+            if handle in nested_handles(family, "citation_list"):
                 fid = family.get("gramps_id", "")
                 found.append(f"* Familie: {fid}")
         for event in all_events:
-            if handle in event.get("citation_list", []):
+            if handle in nested_handles(event, "citation_list"):
                 etype = event.get("type", "?")
                 eid = event.get("gramps_id", "")
                 found.append(f"* Event: {etype} ({eid})")
