@@ -86,7 +86,14 @@ class PlaceSaveParams(BaseModel):
     citation_list: Optional[List[str]] = Field(
         None, description="List of citation handles"
     )
-    note_list: Optional[List[str]] = Field(None, description="List of note handles")
+    note_list: Optional[List[str]] = Field(
+        None,
+        description=(
+            "List of note handles. In an update, a local SQLite database replaces "
+            "the existing list, so repeat the notes to keep, while Gramps Web adds "
+            "to it. Omit it to keep the list. add_note_to_place adds a single note"
+        ),
+    )
     tag_list: Optional[List[str]] = Field(None, description="List of tag handles")
     private: Optional[bool] = Field(None, description="Mark as private")
 

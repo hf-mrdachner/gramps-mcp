@@ -1,8 +1,8 @@
 """
 Note-link MCP tools — SQLite-only tools for linking, creating, and updating
-notes on persons and families without replacing note_list wholesale.
+notes on persons, families and places without replacing note_list wholesale.
 
-add_note_to_person / add_note_to_family behave as an upsert:
+add_note_to_person / add_note_to_family / add_note_to_place behave as an upsert:
   - note_handle/note_gramps_id only          -> link an existing note
   - text/type only                           -> create a new note and link it
   - note_handle/note_gramps_id + text/type   -> update the existing note's
@@ -13,7 +13,8 @@ db= parameters for testability (same pattern as link_edit.py/citation_link.py).
 """
 
 import json
-from typing import Any, Dict, List, Optional, Tuple
+import sqlite3
+from typing import Any, List, Optional, Tuple
 
 from mcp.types import TextContent
 
@@ -27,72 +28,132 @@ from gramps_mcp.tools._sqlite_helpers import (
 )
 
 
-def _upsert_note(
-    conn: Any,
+def _find_note(
+    conn: Any, note_handle: Optional[str], note_gramps_id: Optional[str]
+) -> Tuple[str, Optional[str]]:
+    """
+    Find an existing note by handle or Gramps ID.
+
+    Args:
+        conn: Open sqlite3.Connection.
+        note_handle: Handle of the note, or None.
+        note_gramps_id: Gramps ID of the note, or None.
+
+    Returns:
+        Tuple of (note_handle, note_gramps_id).
+
+    Raises:
+        GrampsAPIError: If the note doesn't exist.
+    """
+    handle = _resolve_handle(conn, "note", note_handle, note_gramps_id, "Note")
+    # _resolve_handle only confirms existence when gramps_id is given; when a
+    # raw handle is passed directly it returns it without a DB lookup, so we
+    # must verify the note exists here in both code paths.
+    row = conn.execute(
+        "SELECT gramps_id FROM note WHERE handle = ?", (handle,)
+    ).fetchone()
+    if not row:
+        raise GrampsAPIError(f"Note with handle '{handle}' not found")
+    return handle, row[0]
+
+
+def _add_note(
     db: Any,
+    table: str,
+    owner_handle: Optional[str],
+    owner_gramps_id: Optional[str],
     note_handle: Optional[str],
     note_gramps_id: Optional[str],
     text: Optional[str],
     type: Optional[str],
-) -> Tuple[str, Optional[str], Optional[str]]:
+) -> List[TextContent]:
     """
-    Resolve, create, or update a note per add_note_to_person/family's mode rules.
+    Link a note to an object, creating or updating the note if text/type is given.
+
+    Shared by all add_note_to_* tools. The note and the link are written in one
+    transaction.
 
     Args:
-        conn: Open sqlite3.Connection.
-        db: GrampsSqliteDB (used for db.put on create/update).
+        db: GrampsSqliteDB instance, or None for the open database.
+        table: Table of the object, which also names the tool and its parameters
+            (e.g. 'person').
+        owner_handle: Handle of the object.
+        owner_gramps_id: Gramps ID of the object (alternative to owner_handle).
         note_handle: Handle of an existing note, or None.
         note_gramps_id: Gramps ID of an existing note, or None.
-        text: New note text, or None to leave content untouched (link-only mode).
-        type: New note type, or None to leave content untouched (link-only mode).
+        text: New note text, or None to leave it untouched.
+        type: New note type, or None to leave it untouched.
 
     Returns:
-        Tuple of (note_handle, note_gramps_id, result) where result is
-        'created', 'updated', or None (link-only mode; the caller determines
-        'linked'/'no_change' from whether the note was already in the list).
+        List[TextContent] with JSON result.
 
     Raises:
-        GrampsAPIError: If an identifier is given but the note doesn't exist,
-                        or neither an identifier nor text/type is given.
+        GrampsAPIError: If backend is not SQLite or read-only, object/note not
+                        found, neither an identifier nor text/type is given, or
+                        on write errors.
     """
-    has_identifier = bool(note_handle or note_gramps_id)
-    has_content = text is not None or type is not None
+    db = _require_sqlite_db(db, f"add_note_to_{table}")
+    conn = db._conn
 
-    if not has_identifier and not has_content:
+    label = table.title()
+    owner_handle = _resolve_handle(conn, table, owner_handle, owner_gramps_id, label)
+    owner = _read_object(conn, table, owner_handle, label)
+
+    exists = bool(note_handle or note_gramps_id)
+    note = {k: v for k, v in (("text", text), ("type", type)) if v is not None}
+    if not exists and not note:
         raise GrampsAPIError("note_handle/note_gramps_id or text/type is required")
 
-    resolved_handle: Optional[str] = None
-    if has_identifier:
-        resolved_handle = _resolve_handle(
-            conn, "note", note_handle, note_gramps_id, "Note"
+    if exists:
+        note_handle, note_gramps_id = _find_note(conn, note_handle, note_gramps_id)
+    else:
+        note_handle = db.new_handle()
+    if "text" in note:
+        note["text"] = {"string": text}
+
+    note_list = owner.get("note_list") or []
+    linked = note_handle in note_list
+    if note:
+        result = "updated" if exists else "created"
+    else:
+        result = "no_change" if linked else "linked"
+
+    if note or not linked:
+        db.require_writable()
+    try:
+        with conn:
+            # Reason: put() commits, so the link has to be written before the note.
+            # If put() fails, leaving this block undoes the link.
+            if not linked:
+                note_list = [*note_list, note_handle]
+                owner["note_list"] = note_list
+                if table == "person":
+                    _write_person(conn, owner_handle, owner)
+                else:
+                    _write_object(conn, table, owner_handle, owner)
+            if note:
+                stored = db.put("note", {"handle": note_handle, **note})
+                note_gramps_id = stored.get("gramps_id")
+    except sqlite3.Error as exc:
+        raise GrampsAPIError(
+            f"SQLite write error for {table}/{owner_handle}: {exc}"
+        ) from exc
+
+    return [
+        TextContent(
+            type="text",
+            text=json.dumps(
+                {
+                    "result": result,
+                    "note_handle": note_handle,
+                    "note_gramps_id": note_gramps_id,
+                    f"{table}_handle": owner_handle,
+                    "note_count": len(note_list),
+                },
+                ensure_ascii=False,
+            ),
         )
-        # _resolve_handle only confirms existence when gramps_id is given; when a
-        # raw handle is passed directly it returns it without a DB lookup, so we
-        # must verify the note exists here in both code paths.
-        if not conn.execute(
-            "SELECT handle FROM note WHERE handle = ?",  # noqa: S608
-            (resolved_handle,),
-        ).fetchone():
-            raise GrampsAPIError(f"Note with handle '{resolved_handle}' not found")
-
-    if not has_content:
-        row = conn.execute(
-            "SELECT gramps_id FROM note WHERE handle = ?",  # noqa: S608
-            (resolved_handle,),
-        ).fetchone()
-        return resolved_handle, (row[0] if row else None), None
-
-    note_obj: Dict[str, Any] = {}
-    if resolved_handle:
-        note_obj["handle"] = resolved_handle
-    if text is not None:
-        note_obj["text"] = {"string": text}
-    if type is not None:
-        note_obj["type"] = type
-
-    stored_note = db.put("note", note_obj)
-    result = "created" if resolved_handle is None else "updated"
-    return stored_note["handle"], stored_note.get("gramps_id"), result
+    ]
 
 
 async def add_note_to_person_tool(
@@ -131,48 +192,16 @@ async def add_note_to_person_tool(
         GrampsAPIError: If backend is not SQLite, person/note not found, or
                         neither an identifier nor text/type is given.
     """
-    db = _require_sqlite_db(db, "add_note_to_person")
-    conn = db._conn
-
-    person_handle = _resolve_handle(
-        conn, "person", person_handle, person_gramps_id, "Person"
+    return _add_note(
+        db,
+        "person",
+        person_handle,
+        person_gramps_id,
+        note_handle,
+        note_gramps_id,
+        text,
+        type,
     )
-    # Read (and thus validate existence of) the person BEFORE touching the note.
-    # _resolve_handle only confirms existence when gramps_id is given — a raw
-    # handle is returned unchecked — so without this, _upsert_note could create
-    # or mutate a Note and commit it before we discover the person doesn't exist.
-    person_data = _read_object(conn, "person", person_handle, "Person")
-
-    note_handle_final, note_gramps_id_final, note_result = _upsert_note(
-        conn, db, note_handle, note_gramps_id, text, type
-    )
-
-    note_list = person_data.get("note_list", [])
-
-    if note_handle_final in note_list:
-        result = note_result or "no_change"
-    else:
-        note_list.append(note_handle_final)
-        person_data["note_list"] = note_list
-        with conn:
-            _write_person(conn, person_handle, person_data)
-        result = note_result or "linked"
-
-    return [
-        TextContent(
-            type="text",
-            text=json.dumps(
-                {
-                    "result": result,
-                    "note_handle": note_handle_final,
-                    "note_gramps_id": note_gramps_id_final,
-                    "person_handle": person_handle,
-                    "note_count": len(note_list),
-                },
-                ensure_ascii=False,
-            ),
-        )
-    ]
 
 
 async def add_note_to_family_tool(
@@ -206,48 +235,59 @@ async def add_note_to_family_tool(
         GrampsAPIError: If backend is not SQLite, family/note not found, or
                         neither an identifier nor text/type is given.
     """
-    db = _require_sqlite_db(db, "add_note_to_family")
-    conn = db._conn
-
-    family_handle = _resolve_handle(
-        conn, "family", family_handle, family_gramps_id, "Family"
-    )
-    # Read (and thus validate existence of) the family BEFORE touching the note —
-    # same rationale as add_note_to_person_tool: a raw handle is never existence-
-    # checked by _resolve_handle, so this must happen before _upsert_note commits
-    # any note create/update.
-    family_data = _read_object(conn, "family", family_handle, "Family")
-
-    note_handle_final, note_gramps_id_final, note_result = _upsert_note(
-        conn, db, note_handle, note_gramps_id, text, type
+    return _add_note(
+        db,
+        "family",
+        family_handle,
+        family_gramps_id,
+        note_handle,
+        note_gramps_id,
+        text,
+        type,
     )
 
-    note_list = family_data.get("note_list", [])
 
-    if note_handle_final in note_list:
-        result = note_result or "no_change"
-    else:
-        note_list.append(note_handle_final)
-        family_data["note_list"] = note_list
-        with conn:
-            _write_object(conn, "family", family_handle, family_data)
-        result = note_result or "linked"
+async def add_note_to_place_tool(
+    place_handle: Optional[str] = None,
+    place_gramps_id: Optional[str] = None,
+    note_handle: Optional[str] = None,
+    note_gramps_id: Optional[str] = None,
+    text: Optional[str] = None,
+    type: Optional[str] = None,
+    db: Any = None,
+) -> List[TextContent]:
+    """
+    Link a note to a place, creating or updating the note in the same call.
 
-    return [
-        TextContent(
-            type="text",
-            text=json.dumps(
-                {
-                    "result": result,
-                    "note_handle": note_handle_final,
-                    "note_gramps_id": note_gramps_id_final,
-                    "family_handle": family_handle,
-                    "note_count": len(note_list),
-                },
-                ensure_ascii=False,
-            ),
-        )
-    ]
+    Same three modes as add_note_to_person_tool.
+
+    Args:
+        place_handle: Handle of the place.
+        place_gramps_id: Gramps ID of the place (alternative to place_handle).
+        note_handle: Handle of an existing note to link or update.
+        note_gramps_id: Gramps ID of an existing note (alternative to note_handle).
+        text: Note text. Required when note_handle/note_gramps_id are both omitted.
+        type: Note type (e.g. 'Research'). Required when note_handle/note_gramps_id
+            are both omitted.
+        db: GrampsSqliteDB instance (injected for tests; None uses get_client()).
+
+    Returns:
+        List[TextContent] with JSON result.
+
+    Raises:
+        GrampsAPIError: If backend is not SQLite, place/note not found, or
+                        neither an identifier nor text/type is given.
+    """
+    return _add_note(
+        db,
+        "place",
+        place_handle,
+        place_gramps_id,
+        note_handle,
+        note_gramps_id,
+        text,
+        type,
+    )
 
 
 async def remove_note_from_person_tool(

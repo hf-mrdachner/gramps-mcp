@@ -254,6 +254,9 @@ ACTIONS = {
     "add_note_to_family": _link(
         note_link.add_note_to_family_tool, family_handle="f1", note_handle="n2"
     ),
+    "add_note_to_place": _link(
+        note_link.add_note_to_place_tool, place_handle="p2", text="New", type="Research"
+    ),
     "remove_note_from_person": _link(
         note_link.remove_note_from_person_tool, person_handle="i5", note_handle="n2"
     ),

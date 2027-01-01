@@ -31,6 +31,7 @@ from ..config import get_settings
 from ..handlers.citation_handler import CONFIDENCE_LABELS as _CONFIDENCE_LABELS
 from ..handlers.date_handler import format_date
 from ..handlers.family_detail_handler import format_family_detail
+from ..handlers.note_handler import attached_note_line
 from ..handlers.person_detail_handler import format_person_detail
 from ..handlers.place_handler import alternate_names_line, format_place
 from ..handlers.url_utils import url_description
@@ -235,6 +236,14 @@ async def get_place_tool(client, arguments: Dict) -> List[TextContent]:
                 lines.append(
                     f"* {url_description(url) or 'URL'}: {url.get('path', '')}"
                 )
+
+        note_list = place.get("note_list") or []
+        if note_list:
+            lines.append("Attached notes:")
+        for note_handle in note_list:
+            lines.append(
+                await attached_note_line(client, tree_id, note_handle, privacy)
+            )
 
         # Scan all events for this place handle
         all_events = await client.make_api_call(

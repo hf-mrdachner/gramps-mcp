@@ -536,6 +536,21 @@ class GrampsSqliteDB(GrampsXmlDB):
     # Write  (INSERT / UPDATE)
     # ------------------------------------------------------------------
 
+    def require_writable(self) -> None:
+        """
+        Refuse to write to a database that is open in read-only mode.
+
+        Raises:
+            GrampsAPIError: If the database is read-only.
+        """
+        if self._read_only:
+            raise GrampsAPIError(
+                "Cannot write: database is open in read-only mode because "
+                "another process (Gramps Desktop?) holds the lock file. "
+                "Close Gramps Desktop first, then call open_database with the "
+                f"path {self._db_path}."
+            )
+
     def put(self, obj_type: str, obj: Dict) -> Dict:
         """
         Persist an object to SQLite.
@@ -558,13 +573,7 @@ class GrampsSqliteDB(GrampsXmlDB):
         Raises:
             GrampsAPIError: If the database is read-only or on write errors.
         """
-        if self._read_only:
-            raise GrampsAPIError(
-                "Cannot write: database is open in read-only mode because "
-                "another process (Gramps Desktop?) holds the lock file. "
-                "Close Gramps Desktop first, then call open_database with the "
-                f"path {self._db_path}."
-            )
+        self.require_writable()
         handle = obj.get("handle") or self.new_handle()
         obj = {**obj, "handle": handle}
 

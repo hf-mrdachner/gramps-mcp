@@ -77,6 +77,10 @@ No more manual data entry, no context switching between apps, no generic genealo
 - **get_dna_matches** — List all DNA matches for a person with parsed chromosome segments (one entry per DNA note)
 - **update_dna_match** — Update an existing DNA match (add/replace segments or summary fields); changes the first DNA note and keeps all other notes
 
+#### Note Link Tools (SQLite backend only)
+- **add_note_to_person**, **add_note_to_family**, **add_note_to_place** — Attach an existing note, or create or update a note and attach it, without changing the other notes
+- **remove_note_from_person**, **remove_note_from_family** — Detach a note without deleting it
+
 ## Installation
 
 ### Requirements
