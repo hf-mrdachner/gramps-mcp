@@ -23,7 +23,7 @@ Primary object parsers (person, event, family) live in _gramps_parsers.py.
 
 from typing import Dict
 
-from ._gramps_parsers import _find_date, _tag, _text
+from ._gramps_parsers import _find_date, _hlinks, _tag, _text
 
 
 def _parse_place_name(el) -> Dict:
@@ -53,7 +53,7 @@ def _parse_place(el) -> Dict:
     Returns:
         Dict with keys: ``handle``, ``gramps_id``, ``change``, ``title``,
         ``name`` (with ``value``, ``lang`` and ``date``), ``alt_names``,
-        ``place_type``, ``placeref_list``, ``urls``.
+        ``place_type``, ``placeref_list``, ``urls``, ``note_list``.
     """
     handle = el.get("handle", "")
     gramps_id = el.get("id", "")
@@ -87,6 +87,7 @@ def _parse_place(el) -> Dict:
             for u in el
             if _tag(u) == "url"
         ],
+        "note_list": [handle for handle in _hlinks(el, "noteref") if handle],
     }
 
 

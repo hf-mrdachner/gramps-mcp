@@ -19,7 +19,7 @@ import pytest
 #             childof, noteref, citationref, mediaref, url
 #   - event: type, dateval, daterange, datespan, place, description
 #   - family: rel, father, mother, childref, eventref, noteref
-#   - placeobj: ptitle, pname, placeref, url
+#   - placeobj: ptitle, pname, placeref, url, noteref
 #   - source: stitle, sauthor, spubinfo, sabbrev
 #   - citation: dateval, page, confidence, sourceref, noteref
 #   - note: text, type

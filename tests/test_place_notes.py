@@ -309,3 +309,54 @@ async def test_get_place_in_privacy_mode(path, monkeypatch):
     assert secret not in text
     assert f": [Living] ({note_id})" in text
     assert "- Research: Other (N0050)" in text
+
+
+XML = """<database xmlns="http://gramps-project.org/xml/1.7.2/">
+<events>
+  <event handle="e_dead" id="E1"><type>Death</type><dateval val="1900"/></event>
+</events>
+<people>
+  <person handle="living" id="I1"><gender>U</gender>
+    <noteref hlink="n_living"/><noteref hlink="n_shared"/></person>
+  <person handle="dead" id="I2"><gender>U</gender>
+    <eventref hlink="e_dead" role="Primary"/><noteref hlink="n_dead"/></person>
+</people>
+<places>
+  <placeobj handle="p_noted" id="P1" type="City"><pname value="Town"/>
+    <noteref hlink="n_place"/><noteref/><noteref hlink="n_shared"/>
+    <noteref hlink="gone"/><noteref hlink="n_dead"/></placeobj>
+  <placeobj handle="p_bare" id="P2" type="City"><pname value="Village"/></placeobj>
+</places>
+<notes>
+  <note handle="n_living" id="N1" type="General"><text>Of the living</text></note>
+  <note handle="n_shared" id="N2" type="General"><text>Of both</text></note>
+  <note handle="n_dead" id="N3" type="General"><text>Of the dead</text></note>
+  <note handle="n_place" id="N4" type="Research"><text>Of the place</text></note>
+</notes></database>"""
+
+
+@pytest.mark.parametrize("private", [True, False])
+async def test_get_place_with_an_xml_file(tmp_path, monkeypatch, private):
+    """Exported files show the same notes as SQLite, and hide the same texts."""
+    path = tmp_path / "tree.gramps"
+    path.write_text(XML, encoding="utf-8")
+    _reset_client_singletons()
+    monkeypatch.setenv("GRAMPS_DB_PATH", str(path))
+    monkeypatch.setenv("GRAMPS_PRIVACY_MODE", str(private))
+    try:
+        text = await _call("get_place", gramps_id="P1")
+        shared = "[Living]" if private else "Of both"
+        assert (
+            "Attached notes:\n- Research: Of the place (N4)\n"
+            f"- General: {shared} (N2)\n- Note (gone)\n- General: Of the dead (N3)\n"
+            "**Events an diesem Ort"
+        ) in text
+        assert "Attached notes" not in await _call("get_place", gramps_id="P2")
+        # The notes of the place do not change what is shown for any note
+        for number, content in enumerate(
+            ("Of the living", "Of both", "Of the dead", "Of the place"), 1
+        ):
+            shown = content in await _call("get_note", gramps_id=f"N{number}")
+            assert shown is (number > 2 or not private)
+    finally:
+        _reset_client_singletons()
