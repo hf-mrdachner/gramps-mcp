@@ -149,9 +149,11 @@ class BaseGetSingleParams(BaseModel):
 class BaseDataModel(BaseModel):
     """Base class for data models used in POST/PUT operations."""
 
-    handle: Optional[str] = Field(None, description="Object's unique handle identifier")
+    handle: Optional[str] = Field(
+        None, description="Object's handle (for updates; omit for new object)"
+    )
     gramps_id: Optional[str] = Field(
-        None, description="An alternate user managed identifier"
+        None, description="Object's Gramps ID for updates. Alternative to handle."
     )
     note_list: Optional[List[str]] = Field(
         None, description="List of handles for notes"

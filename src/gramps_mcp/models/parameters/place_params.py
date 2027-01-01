@@ -51,7 +51,8 @@ class PlaceSaveParams(BaseModel):
         None, min_length=8, description="Place handle (for updates; omit for new place)"
     )
     gramps_id: Optional[str] = Field(
-        None, description="Alternate user managed identifier"
+        None,
+        description="Place's Gramps ID for updates. Alternative to handle.",
     )
     name: Optional[dict] = Field(
         None, description="Place name object with 'value' field"
@@ -89,9 +90,8 @@ class PlaceSaveParams(BaseModel):
     note_list: Optional[List[str]] = Field(
         None,
         description=(
-            "List of note handles. In an update, a local SQLite database replaces "
-            "the existing list, so repeat the notes to keep, while Gramps Web adds "
-            "to it. Omit it to keep the list. add_note_to_place adds a single note"
+            "List of note handles. add_note_to_place adds a single note and keeps "
+            "the others"
         ),
     )
     tag_list: Optional[List[str]] = Field(None, description="List of tag handles")

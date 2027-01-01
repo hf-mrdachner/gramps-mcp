@@ -220,12 +220,13 @@ async def get_place_tool(client, arguments: Dict) -> List[TextContent]:
             return [TextContent(type="text", text=f"Place {handle} not found")]
         gramps_id = place.get("gramps_id", handle)
         name = place.get("name", {}).get("value", "") or gramps_id
-        place_type = place.get("type", "")
+        place_type = place.get("place_type", "")
+        shown_type = f" ({place_type})" if place_type else ""
         lat = place.get("lat", "")
         lon = place.get("long", "")
         urls = place.get("urls", [])
 
-        lines = [f"## {name} ({place_type}) — {gramps_id} [{handle}]", ""]
+        lines = [f"## {name}{shown_type} — {gramps_id} [{handle}]", ""]
         alternate_names = alternate_names_line(place)
         if alternate_names:
             lines.append(f"* {alternate_names}")
