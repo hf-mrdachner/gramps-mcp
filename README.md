@@ -147,9 +147,12 @@ counts, and "after" dates count as up to 50 years later, as in Gramps.
 All tools then show `[Living]` instead of the name, and hide dates and places of
 that person's events. Family events such as a marriage show only
 the year if one partner is living and the other deceased, and nothing if no
-partner is deceased. Gramps IDs, handles, gender and family links stay visible.
+partner is deceased. Gramps IDs, handles, gender and family links stay visible,
+except where an ID would reveal hidden data, as in the answer of `merge_places`.
 
-Notes attached only to living persons are hidden as well. Other free text (media
+Notes attached only to living persons are hidden as well. For a note on a family
+only the partners count: if none of them is living (deceased or not recorded), the
+note is shown, even if it is about a living child. Other free text (media
 titles, citation pages, source titles, notes shared with deceased persons) is
 **not** filtered. Notes attached to citations, media objects, places, sources or
 repositories are shown even if only a living person uses that record.
