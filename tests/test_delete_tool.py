@@ -35,7 +35,7 @@ def _insert(conn, table, handle, gramps_id, data, **extra):
 
 class TestLabel:
     def test_person_label(self):
-        from gramps_mcp.tools.delete import _label
+        from gramps_mcp.tools._delete_labels import object_label
 
         conn = _make_conn()
         _insert(
@@ -52,10 +52,10 @@ class TestLabel:
                 },
             },
         )
-        assert _label(conn, "person", "h_john") == "John Smith (I0001)"
+        assert object_label(conn, "person", "h_john") == "John Smith (I0001)"
 
     def test_event_label_with_year(self):
-        from gramps_mcp.tools.delete import _label
+        from gramps_mcp.tools._delete_labels import object_label
 
         conn = _make_conn()
         _insert(
@@ -69,12 +69,12 @@ class TestLabel:
                 "date": {"_class": "Date", "dateval": [15, 6, 1950, False]},
             },
         )
-        label = _label(conn, "event", "h_ev")
+        label = object_label(conn, "event", "h_ev")
         assert "1950" in label
         assert "Birth" in label
 
     def test_place_label(self):
-        from gramps_mcp.tools.delete import _label
+        from gramps_mcp.tools._delete_labels import object_label
 
         conn = _make_conn()
         _insert(
@@ -87,16 +87,16 @@ class TestLabel:
                 "title": "Berlin, Germany",
             },
         )
-        assert _label(conn, "place", "h_pl") == "Berlin, Germany (P0001)"
+        assert object_label(conn, "place", "h_pl") == "Berlin, Germany (P0001)"
 
     def test_unknown_handle_returns_handle(self):
-        from gramps_mcp.tools.delete import _label
+        from gramps_mcp.tools._delete_labels import object_label
 
         conn = _make_conn()
-        assert _label(conn, "person", "nonexistent") == "nonexistent"
+        assert object_label(conn, "person", "nonexistent") == "nonexistent"
 
     def test_tag_label(self):
-        from gramps_mcp.tools.delete import _label
+        from gramps_mcp.tools._delete_labels import object_label
 
         conn = _make_conn()
         conn.execute(
@@ -104,17 +104,17 @@ class TestLabel:
             ("h_tag", json.dumps({"handle": "h_tag", "name": "Bookmark"}), "Bookmark"),
         )
         conn.commit()
-        assert _label(conn, "tag", "h_tag") == "Bookmark"
+        assert object_label(conn, "tag", "h_tag") == "Bookmark"
 
 
 # ---------------------------------------------------------------------------
-# _find_references tests
+# find_references tests
 # ---------------------------------------------------------------------------
 
 
 class TestFindReferences:
     def test_finds_father_handle_in_family(self):
-        from gramps_mcp.tools.delete import _find_references
+        from gramps_mcp.tools._delete_plan import find_references
 
         conn = _make_conn()
         _insert(
@@ -129,14 +129,14 @@ class TestFindReferences:
                 "child_ref_list": [],
             },
         )
-        refs = _find_references(conn, "person", "h_john")
+        refs = find_references(conn, "person", "h_john")
         assert any(
             obj_type == "family" and obj_handle == "h_fam"
             for obj_type, obj_handle, _ in refs
         )
 
     def test_does_not_return_self(self):
-        from gramps_mcp.tools.delete import _find_references
+        from gramps_mcp.tools._delete_plan import find_references
 
         conn = _make_conn()
         _insert(
@@ -150,37 +150,37 @@ class TestFindReferences:
                 "event_ref_list": [{"_class": "EventRef", "ref": "h_ev"}],
             },
         )
-        refs = _find_references(conn, "person", "h_john")
+        refs = find_references(conn, "person", "h_john")
         assert not any(h == "h_john" for _, h, _ in refs)
 
     def test_no_references_returns_empty(self):
-        from gramps_mcp.tools.delete import _find_references
+        from gramps_mcp.tools._delete_plan import find_references
 
         conn = _make_conn()
-        assert _find_references(conn, "person", "handle_nobody_knows") == []
+        assert find_references(conn, "person", "handle_nobody_knows") == []
 
 
 # ---------------------------------------------------------------------------
-# _remove_handle_from_json tests
+# remove_references tests
 # ---------------------------------------------------------------------------
 
 
 class TestRemoveHandleFromJson:
     def test_removes_father_handle(self):
-        from gramps_mcp.tools.delete import _remove_handle_from_json
+        from gramps_mcp.tools._delete_unlink import remove_references
 
         data = {
             "_class": "Family",
             "father_handle": "h_john",
             "mother_handle": "h_jane",
         }
-        updated, affected = _remove_handle_from_json(data, "person", "h_john")
+        updated, affected = remove_references(data, "person", "h_john")
         assert updated["father_handle"] is None
         assert updated["mother_handle"] == "h_jane"
-        assert "father_handle" in affected
+        assert "father_handle" in [removal.field for removal in affected]
 
     def test_removes_from_event_ref_list(self):
-        from gramps_mcp.tools.delete import _remove_handle_from_json
+        from gramps_mcp.tools._delete_unlink import remove_references
 
         data = {
             "_class": "Person",
@@ -189,43 +189,43 @@ class TestRemoveHandleFromJson:
                 {"_class": "EventRef", "ref": "h_ev2"},
             ],
         }
-        updated, affected = _remove_handle_from_json(data, "event", "h_ev1")
+        updated, affected = remove_references(data, "event", "h_ev1")
         assert len(updated["event_ref_list"]) == 1
         assert updated["event_ref_list"][0]["ref"] == "h_ev2"
-        assert "event_ref_list" in affected
+        assert "event_ref_list" in [removal.field for removal in affected]
 
     def test_removes_from_plain_note_list(self):
-        from gramps_mcp.tools.delete import _remove_handle_from_json
+        from gramps_mcp.tools._delete_unlink import remove_references
 
         data = {"note_list": ["h_note1", "h_note2"]}
-        updated, affected = _remove_handle_from_json(data, "note", "h_note1")
+        updated, affected = remove_references(data, "note", "h_note1")
         assert updated["note_list"] == ["h_note2"]
-        assert "note_list" in affected
+        assert "note_list" in [removal.field for removal in affected]
 
     def test_no_match_returns_empty_affected(self):
-        from gramps_mcp.tools.delete import _remove_handle_from_json
+        from gramps_mcp.tools._delete_unlink import remove_references
 
         data = {"father_handle": "someone_else", "note_list": ["h_other"]}
-        updated, affected = _remove_handle_from_json(data, "person", "h_john")
+        updated, affected = remove_references(data, "person", "h_john")
         assert affected == []
         assert updated == data
 
     def test_removes_family_handle_from_person(self):
-        from gramps_mcp.tools.delete import _remove_handle_from_json
+        from gramps_mcp.tools._delete_unlink import remove_references
 
         data = {
             "_class": "Person",
             "family_list": ["h_fam1", "h_fam2"],
             "parent_family_list": ["h_fam_parent"],
         }
-        updated, affected = _remove_handle_from_json(data, "family", "h_fam1")
+        updated, affected = remove_references(data, "family", "h_fam1")
         assert updated["family_list"] == ["h_fam2"]
-        assert "family_list" in affected
+        assert "family_list" in [removal.field for removal in affected]
         assert updated["parent_family_list"] == ["h_fam_parent"]
 
 
 # ---------------------------------------------------------------------------
-# _cascade_plan tests
+# cascade_plan tests
 # ---------------------------------------------------------------------------
 
 
@@ -275,25 +275,25 @@ class TestCascadePlan:
         return conn
 
     def test_plan_includes_primary_object(self):
-        from gramps_mcp.tools.delete import _cascade_plan
+        from gramps_mcp.tools._delete_plan import cascade_plan
 
         conn = self._setup_person_with_events()
-        plan = _cascade_plan(conn, "person", "h_john")
+        plan = cascade_plan(conn, "person", "h_john")
         handles = [e.handle for e in plan.to_delete]
         assert "h_john" in handles
 
     def test_plan_cascades_orphaned_events(self):
-        from gramps_mcp.tools.delete import _cascade_plan
+        from gramps_mcp.tools._delete_plan import cascade_plan
 
         conn = self._setup_person_with_events()
-        plan = _cascade_plan(conn, "person", "h_john")
+        plan = cascade_plan(conn, "person", "h_john")
         handles = [e.handle for e in plan.to_delete]
         assert "h_ev_birth" in handles
         assert "h_ev_death" in handles
 
     def test_shared_event_not_cascaded(self):
         """Event referenced by two persons must NOT appear in to_delete."""
-        from gramps_mcp.tools.delete import _cascade_plan
+        from gramps_mcp.tools._delete_plan import cascade_plan
 
         conn = _make_conn()
         _insert(
@@ -329,13 +329,13 @@ class TestCascadePlan:
                 "event_ref_list": [{"_class": "EventRef", "ref": "h_ev_shared"}],
             },
         )
-        plan = _cascade_plan(conn, "person", "h_john")
+        plan = cascade_plan(conn, "person", "h_john")
         handles = [e.handle for e in plan.to_delete]
         assert "h_ev_shared" not in handles
 
     def test_plan_records_family_unlink(self):
         """Person who is father in a family: family appears in to_unlink."""
-        from gramps_mcp.tools.delete import _cascade_plan
+        from gramps_mcp.tools._delete_plan import cascade_plan
 
         conn = _make_conn()
         _insert(
@@ -363,15 +363,15 @@ class TestCascadePlan:
             },
             father_handle="h_john",
         )
-        plan = _cascade_plan(conn, "person", "h_john")
+        plan = cascade_plan(conn, "person", "h_john")
         unlink_handles = [e.handle for e in plan.to_unlink]
         assert "h_fam" in unlink_handles
 
     def test_dry_run_does_not_modify_db(self):
-        from gramps_mcp.tools.delete import _cascade_plan
+        from gramps_mcp.tools._delete_plan import cascade_plan
 
         conn = self._setup_person_with_events()
-        _cascade_plan(conn, "person", "h_john")
+        cascade_plan(conn, "person", "h_john")
         row = conn.execute("SELECT handle FROM person WHERE handle='h_john'").fetchone()
         assert row is not None
 
@@ -423,19 +423,21 @@ class TestExecuteCascade:
         return conn
 
     def test_person_row_deleted(self):
-        from gramps_mcp.tools.delete import _cascade_plan, _execute_cascade
+        from gramps_mcp.tools._delete_plan import cascade_plan
+        from gramps_mcp.tools.delete import _execute_cascade
 
         conn = self._setup()
-        plan = _cascade_plan(conn, "person", "h_john")
+        plan = cascade_plan(conn, "person", "h_john")
         _execute_cascade(conn, plan)
         row = conn.execute("SELECT handle FROM person WHERE handle='h_john'").fetchone()
         assert row is None
 
     def test_orphaned_event_deleted(self):
-        from gramps_mcp.tools.delete import _cascade_plan, _execute_cascade
+        from gramps_mcp.tools._delete_plan import cascade_plan
+        from gramps_mcp.tools.delete import _execute_cascade
 
         conn = self._setup()
-        plan = _cascade_plan(conn, "person", "h_john")
+        plan = cascade_plan(conn, "person", "h_john")
         _execute_cascade(conn, plan)
         row = conn.execute(
             "SELECT handle FROM event WHERE handle='h_ev_birth'"
@@ -443,10 +445,11 @@ class TestExecuteCascade:
         assert row is None
 
     def test_family_father_handle_nulled(self):
-        from gramps_mcp.tools.delete import _cascade_plan, _execute_cascade
+        from gramps_mcp.tools._delete_plan import cascade_plan
+        from gramps_mcp.tools.delete import _execute_cascade
 
         conn = self._setup()
-        plan = _cascade_plan(conn, "person", "h_john")
+        plan = cascade_plan(conn, "person", "h_john")
         _execute_cascade(conn, plan)
         row = conn.execute(
             "SELECT json_data FROM family WHERE handle='h_fam'"
@@ -456,10 +459,11 @@ class TestExecuteCascade:
 
     def test_rollback_on_error_leaves_db_unchanged(self):
         """If a write fails mid-transaction, no partial changes should persist."""
-        from gramps_mcp.tools.delete import _cascade_plan, _execute_cascade
+        from gramps_mcp.tools._delete_plan import cascade_plan
+        from gramps_mcp.tools.delete import _execute_cascade
 
         conn = self._setup()
-        plan = _cascade_plan(conn, "person", "h_john")
+        plan = cascade_plan(conn, "person", "h_john")
 
         # Install a trigger that raises on DELETE from the event table
         conn.execute(
@@ -475,7 +479,8 @@ class TestExecuteCascade:
         assert row is not None
 
     def test_shared_event_survives(self):
-        from gramps_mcp.tools.delete import _cascade_plan, _execute_cascade
+        from gramps_mcp.tools._delete_plan import cascade_plan
+        from gramps_mcp.tools.delete import _execute_cascade
 
         conn = _make_conn()
         _insert(
@@ -511,7 +516,7 @@ class TestExecuteCascade:
                 "event_ref_list": [{"_class": "EventRef", "ref": "h_ev_shared"}],
             },
         )
-        plan = _cascade_plan(conn, "person", "h_john")
+        plan = cascade_plan(conn, "person", "h_john")
         _execute_cascade(conn, plan)
         row = conn.execute(
             "SELECT handle FROM event WHERE handle='h_ev_shared'"
@@ -556,8 +561,9 @@ class TestDeleteObjectTool:
         return db, conn
 
     def test_dry_run_returns_would_delete(self):
-        from gramps_mcp.tools.delete import _delete_object_core as delete_object_tool
         import asyncio
+
+        from gramps_mcp.tools.delete import _delete_object_core as delete_object_tool
 
         db, conn = self._make_db()
         result = asyncio.run(
@@ -570,8 +576,9 @@ class TestDeleteObjectTool:
         assert "h_john" in handles
 
     def test_dry_run_does_not_delete(self):
-        from gramps_mcp.tools.delete import _delete_object_core as delete_object_tool
         import asyncio
+
+        from gramps_mcp.tools.delete import _delete_object_core as delete_object_tool
 
         db, conn = self._make_db()
         asyncio.run(delete_object_tool("person", "h_john", confirmed=False, db=db))
@@ -579,8 +586,9 @@ class TestDeleteObjectTool:
         assert row is not None
 
     def test_confirmed_deletes_person(self):
-        from gramps_mcp.tools.delete import _delete_object_core as delete_object_tool
         import asyncio
+
+        from gramps_mcp.tools.delete import _delete_object_core as delete_object_tool
 
         db, conn = self._make_db()
         result = asyncio.run(
@@ -592,9 +600,10 @@ class TestDeleteObjectTool:
         assert row is None
 
     def test_unknown_handle_raises(self):
-        from gramps_mcp.tools.delete import _delete_object_core as delete_object_tool
-        from gramps_mcp.client import GrampsAPIError
         import asyncio
+
+        from gramps_mcp.client import GrampsAPIError
+        from gramps_mcp.tools.delete import _delete_object_core as delete_object_tool
 
         db, _ = self._make_db()
         with pytest.raises(GrampsAPIError, match="not found"):
