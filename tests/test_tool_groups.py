@@ -153,6 +153,39 @@ async def test_event_update_replaces_the_required_citations(db):
     assert _stored(db, "event", "h_cited")["citation_list"] == []
 
 
+@pytest.mark.parametrize("by_id", [False, True], ids=["handle", "gramps_id"])
+async def test_note_update_loses_only_the_formatting(db, by_id):
+    """The same text without its tags is stored, all other fields stay."""
+    tag = {
+        "_class": "StyledTextTag",
+        "name": {"_class": "StyledTextTagType", "value": 0, "string": ""},
+        "value": None,
+        "ranges": [[0, 4]],
+    }
+    text = {"_class": "StyledText", "string": "Bold text", "tags": [tag]}
+    note = {"handle": "h_styled", "type": "General", "text": text, "private": True}
+    gramps_id = db.put("note", {**note, "format": 1})["gramps_id"]
+    before = _stored(db, "note", "h_styled")
+    assert len(before["text"]["tags"]) == 1
+
+    target = {"gramps_id": gramps_id} if by_id else {"handle": "h_styled"}
+    # Reason: model_dump() of the schema turns the text into an object, which the
+    # handler refuses, so it is called directly, like the stdio server does.
+    result = await TOOL_REGISTRY["create_note"]["handler"](
+        {**target, "text": "Bold text", "type": "Research"}
+    )
+    assert "Successfully updated" in result[0].text
+    after = _stored(db, "note", "h_styled")
+    assert after["text"]["string"] == "Bold text"
+    assert after["text"]["tags"] == []
+    assert after["type"] != before["type"]
+    for stored in (before, after):
+        for key in ("text", "type", "change"):
+            del stored[key]
+    assert after == before
+    assert "formatting and links" in TOOL_REGISTRY["create_note"]["description"]
+
+
 async def test_media_cannot_be_created_on_sqlite(db, tmp_path):
     file = tmp_path / "photo.jpg"
     file.write_bytes(b"x")

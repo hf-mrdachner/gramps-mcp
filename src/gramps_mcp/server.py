@@ -644,7 +644,7 @@ TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
     "create_family": {
         "description": (
             "Create or update family unit including member relationships. "
-            f"{_UPDATE_RULE}"
+            f"{_UPDATE_RULE} child_handles changes the children only on SQLite."
         ),
         "schema": FamilySaveParams,
         "handler": create_family_tool,
@@ -675,7 +675,8 @@ TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
     "create_note": {
         "description": (
             "Create or update textual note. Pass handle or gramps_id to update: text "
-            "and type replace the stored ones, everything else is kept."
+            "and type are replaced, and formatting and links in the text are lost, "
+            "even if the text stays the same; everything else is kept."
         ),
         "schema": NoteSaveParams,
         "handler": create_note_tool,
