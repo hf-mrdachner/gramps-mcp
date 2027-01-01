@@ -805,7 +805,9 @@ TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
     },
     "delete_object": {
         "description": (
-            "Delete a Gramps object and cascade-clean all references. "
+            "Delete a Gramps object and cascade-clean all references, also nested "
+            "ones such as a citation on a name. The answer lists each of them and "
+            "what is lost with it, e.g. the notes of an event reference. "
             "Use confirmed=False first to see a dry-run summary of what "
             "will be deleted, then call again with confirmed=True to execute. "
             "Orphaned events (owned exclusively by the deleted person/family) "
