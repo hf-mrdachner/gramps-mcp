@@ -469,6 +469,15 @@ async def _handle_move_attachment(args: Dict) -> Any:
     )
 
 
+# Reason: the same for all create_* tools. SQLite: _merge_into() in _gramps_sqlite.py,
+# Gramps Web: the PUT branch of make_api_call() in client.py.
+_UPDATE_RULE = (
+    "Pass handle or gramps_id to update: omitted fields are kept, given fields "
+    "replace the stored value, lists included; only Gramps Web adds to *_list "
+    "fields instead."
+)
+
+
 # Tool registry - single source of truth for all tools
 TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
     # Search & Retrieval Tools
@@ -627,50 +636,60 @@ TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
     "create_person": {
         "description": (
             "Create or update person information including family links "
-            "and event associations"
+            f"and event associations. {_UPDATE_RULE}"
         ),
         "schema": PersonData,
         "handler": create_person_tool,
     },
     "create_family": {
-        "description": "Create or update family unit including member relationships",
+        "description": (
+            "Create or update family unit including member relationships. "
+            f"{_UPDATE_RULE}"
+        ),
         "schema": FamilySaveParams,
         "handler": create_family_tool,
     },
     "create_event": {
         "description": (
-            "Create or update life event including person/place associations"
+            f"Create or update life event including its place. {_UPDATE_RULE} "
+            "citation_list is required, so repeat the citations to keep."
         ),
         "schema": EventSaveParams,
         "handler": create_event_tool,
     },
     "create_place": {
-        "description": "Create or update geographic location",
+        "description": f"Create or update geographic location. {_UPDATE_RULE}",
         "schema": PlaceSaveParams,
         "handler": create_place_tool,
     },
     "create_source": {
-        "description": "Create or update source document",
+        "description": f"Create or update source document. {_UPDATE_RULE}",
         "schema": SourceSaveParams,
         "handler": create_source_tool,
     },
     "create_citation": {
-        "description": "Create or update citation including object associations",
+        "description": f"Create or update citation of a source. {_UPDATE_RULE}",
         "schema": CitationData,
         "handler": create_citation_tool,
     },
     "create_note": {
-        "description": "Create or update textual note including object associations",
+        "description": (
+            "Create or update textual note. Pass handle or gramps_id to update: text "
+            "and type replace the stored ones, everything else is kept."
+        ),
         "schema": NoteSaveParams,
         "handler": create_note_tool,
     },
     "create_media": {
-        "description": "Create or update media files including object associations",
+        "description": (
+            "Create or update media files including object associations. "
+            f"{_UPDATE_RULE} SQLite can only update."
+        ),
         "schema": MediaSaveParams,
         "handler": create_media_tool,
     },
     "create_repository": {
-        "description": "Create or update repository information",
+        "description": f"Create or update repository information. {_UPDATE_RULE}",
         "schema": RepositoryData,
         "handler": create_repository_tool,
     },
@@ -1006,22 +1025,40 @@ TOOL_GROUPS: dict[str, list[str]] = {
         "add_note_to_person",
         "remove_note_from_person",
         "get_note",
+        "create_note",
+        "move_attachment",
+        "prepare_biography",
+        "delete_object",
     ],
     "event": [
         "create_event",
         "get_event",
+        "merge_events",
         "add_event_to_person",
         "remove_event_from_person",
         "add_event_to_family",
         "remove_event_from_family",
+        "delete_object",
+    ],
+    "place": [
+        "create_place",
+        "get_place",
+        "merge_places",
+        "add_note_to_place",
+        "get_note",
+        "create_note",
+        "delete_object",
     ],
     "citation": [
         "create_citation",
         "get_citation",
+        "merge_citations",
         "create_source",
         "create_repository",
+        "create_media",
         "add_citation_to_event",
         "remove_citation_from_event",
+        "delete_object",
     ],
     "family": [
         "create_family",
@@ -1034,6 +1071,9 @@ TOOL_GROUPS: dict[str, list[str]] = {
         "add_note_to_family",
         "remove_note_from_family",
         "get_note",
+        "create_note",
+        "move_attachment",
+        "delete_object",
     ],
     "search": [
         "find_anything",
@@ -1059,9 +1099,10 @@ def build_instructions() -> str:
     return (
         "Gramps genealogy database — SQLite backend.\n\n"
         "Load a tool-group resource before working in a domain:\n\n"
-        "  gramps://tools/person    — create/get/merge/split persons, DNA, notes\n"
-        "  gramps://tools/event     — create/get events, add/remove event↔person links\n"
-        "  gramps://tools/citation  — create citations/sources, add/remove citation↔event links\n"
+        "  gramps://tools/person    — create/get/merge/split persons, DNA, biography\n"
+        "  gramps://tools/event     — create/get/merge events, link to person/family\n"
+        "  gramps://tools/place     — create/update/get/merge places, notes\n"
+        "  gramps://tools/citation  — citations (merge, link), sources, media\n"
         "  gramps://tools/family    — create/get/merge families, child links, notes\n"
         "  gramps://tools/search    — find_anything, ancestors, descendants, tree stats\n"
         "  gramps://tools/admin     — open/close/list databases\n\n"
@@ -1173,13 +1214,19 @@ def get_person_tools() -> str:
 
 @app.resource("gramps://tools/event")
 def get_event_tools() -> str:
-    """Event tools: create, get, add/remove event↔person links."""
+    """Event tools: create, get, merge, add/remove event↔person/family links."""
     return _generate_tool_group_resource("event")
+
+
+@app.resource("gramps://tools/place")
+def get_place_tools() -> str:
+    """Place tools: create, update, get, merge, notes."""
+    return _generate_tool_group_resource("place")
 
 
 @app.resource("gramps://tools/citation")
 def get_citation_tools() -> str:
-    """Citation and source tools: create, add/remove citation↔event links."""
+    """Citation, source, repository and media tools: create, merge, event links."""
     return _generate_tool_group_resource("citation")
 
 
@@ -1213,6 +1260,7 @@ RESOURCE_REGISTRY: Dict[str, Any] = {
     "gramps://usage-guide": get_usage_guide,
     "gramps://tools/person": get_person_tools,
     "gramps://tools/event": get_event_tools,
+    "gramps://tools/place": get_place_tools,
     "gramps://tools/citation": get_citation_tools,
     "gramps://tools/family": get_family_tools,
     "gramps://tools/search": get_search_tools,

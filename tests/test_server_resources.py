@@ -38,6 +38,7 @@ class TestResourceRegistry:
             "gramps://usage-guide",
             "gramps://tools/person",
             "gramps://tools/event",
+            "gramps://tools/place",
             "gramps://tools/citation",
             "gramps://tools/family",
             "gramps://tools/search",
