@@ -30,7 +30,13 @@ from gramps_mcp._gramps_schema import LISTS_BY_NAME, OBJECT_CLASS, SCHEMAS
 from gramps_mcp._gramps_sqlite import _TABLE
 from gramps_mcp.merge.records import RecordMergeError, parse_record
 
-from ._delete_labels import describe_dropped, describe_place, is_hidden, object_label
+from ._delete_labels import (
+    describe_dropped,
+    describe_place,
+    hides_details,
+    object_label,
+)
+from ._delete_leftover import find_leftover
 from ._delete_unlink import Removal, remove_references
 
 # ---------------------------------------------------------------------------
@@ -144,9 +150,11 @@ def _refers_to_event(row: sqlite3.Row, table: str, handle: str) -> bool:
         True if it does, or if the JSON is damaged.
     """
     try:
-        return bool(remove_references(parse_record(row, table), "event", handle)[1])
+        record = parse_record(row, table)
     except RecordMergeError:
         return True
+    new, removals = remove_references(record, "event", handle)
+    return bool(removals or find_leftover(new, "event", handle))
 
 
 # ---------------------------------------------------------------------------
@@ -212,10 +220,8 @@ def _unlink_entries(
         One entry per field.
     """
     label = object_label(conn, *referrer)
-    # Reason: roles, relationships and attributes describe both objects.
-    hidden = any(removal.dropped for removal in removals) and (
-        is_hidden(conn, *referrer) or is_hidden(conn, *target)
-    )
+    dropped = any(removal.dropped for removal in removals)
+    hidden = dropped and hides_details(conn, referrer, target)
     fields = {**LISTS_BY_NAME, **SCHEMAS[OBJECT_CLASS[referrer[0]]]}
     return [
         UnlinkEntry(
@@ -267,6 +273,14 @@ def cascade_plan(conn: Any, obj_type: str, handle: str) -> CascadeResult:
             # Reason: an object can refer to several of the deleted ones.
             old = result.updated.get(referrer) or parse_record(row, ref_type)
             new, removals = remove_references(old, *target)
+            leftover = find_leftover(new, *target)
+            if leftover:
+                raise RecordMergeError(
+                    f"Nothing was changed: {ref_type} "
+                    f"{new['gramps_id'] or ref_handle} is damaged. Its field "
+                    f"{leftover} refers to the {target[0]} to delete in a form that "
+                    "cannot be corrected."
+                )
             if removals:
                 result.updated[referrer] = new
                 result.to_unlink += _unlink_entries(conn, referrer, target, removals)

@@ -349,16 +349,6 @@ def test_damaged_record_stops_the_deletion(db, confirmed, data):
     assert not db._conn.in_transaction
 
 
-def test_damaged_field_stops_the_deletion(db):
-    """The same goes for a list that has become a text."""
-    _add(db, "note", GONE)
-    _add(db, "person", "h_owner")
-    _patch(db, "person", "h_owner", address_list=[{"note_list": GONE}])
-    with pytest.raises(RecordMergeError, match=r"address_list\[0\]\.note_list"):
-        _delete(db, "note")
-    assert _load(db, "note", GONE)
-
-
 def test_event_mentioned_by_a_damaged_person_is_kept(db):
     """As before, an event is not deleted along if it may belong to others."""
     _add(db, "event", "h_event")

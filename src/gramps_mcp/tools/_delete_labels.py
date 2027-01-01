@@ -19,7 +19,7 @@ Names and descriptions in the answers of the tool delete_object.
 """
 
 import json
-from typing import Any, List
+from typing import Any, List, Tuple
 
 from gramps_mcp._gramps_schema import ANY, SCHEMAS, Field
 from gramps_mcp._gramps_sqlite import _TABLE
@@ -248,21 +248,8 @@ def describe_dropped(conn: Any, cls: str, obj: Any, hidden: bool) -> List[str]:
     return [text for text in texts if text]
 
 
-def is_hidden(conn: Any, obj_type: str, handle: str) -> bool:
-    """
-    Return whether privacy mode hides the details of a person, family or event.
-
-    Args:
-        conn: Open sqlite3.Connection.
-        obj_type: Type of the object.
-        handle: Its handle.
-
-    Returns:
-        True if it belongs to a living person.
-    """
-    if not is_privacy_mode():
-        return False
-    privacy = LocalPrivacy(conn)
+def _is_private(privacy: LocalPrivacy, obj_type: str, handle: str) -> bool:
+    """Return whether a person, family or event belongs to a living person."""
     if obj_type == "event":
         return privacy.event_private(handle)
     if obj_type not in ("person", "family"):
@@ -270,3 +257,28 @@ def is_hidden(conn: Any, obj_type: str, handle: str) -> bool:
     obj = privacy.get(obj_type, handle) or {}
     check = privacy.person_living if obj_type == "person" else privacy.family_living
     return check(obj)
+
+
+def hides_details(
+    conn: Any, referrer: Tuple[str, str], target: Tuple[str, str]
+) -> bool:
+    """
+    Return whether privacy mode hides what a removed reference object held.
+
+    Args:
+        conn: Open sqlite3.Connection.
+        referrer: Type and handle of the object that had the reference.
+        target: Type and handle of the deleted object.
+
+    Returns:
+        True if the details may be about a living person.
+    """
+    if not is_privacy_mode():
+        return False
+    # Reason: a citation, source or place can be used by a living person through
+    # several other objects, and its attributes are free text about them.
+    if referrer[0] not in ("person", "family", "event"):
+        return True
+    # Reason: roles, relationships and attributes describe both objects.
+    privacy = LocalPrivacy(conn)
+    return _is_private(privacy, *referrer) or _is_private(privacy, *target)

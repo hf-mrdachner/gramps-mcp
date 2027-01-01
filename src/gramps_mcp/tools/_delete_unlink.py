@@ -29,7 +29,6 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Tuple, Union
 
 from gramps_mcp._gramps_schema import KEY_ALIASES
-from gramps_mcp.merge.records import RecordMergeError
 
 # Each field is given with the type of the objects it refers to, because objects
 # of different types can have the same handle.
@@ -63,7 +62,7 @@ REFERENCE_LISTS = {
     "reporef_list": "repository",
     "person_ref_list": "person",
 }
-_LIST_TARGETS = {**HANDLE_LISTS, **REFERENCE_LISTS}
+LIST_TARGETS = {**HANDLE_LISTS, **REFERENCE_LISTS}
 # List of the formatting and links of a note text
 LINK_LIST = "tags"
 
@@ -76,6 +75,12 @@ REF_KEYS = {"ref"} | {
 }
 
 Path = Tuple[Union[str, int], ...]
+
+
+def path_text(path: Path) -> str:
+    """Return a path as text, e.g. "alternate_names[0].citation_list"."""
+    parts = [f"[{part}]" if isinstance(part, int) else f".{part}" for part in path]
+    return "".join(parts)[1:]
 
 
 @dataclass
@@ -94,15 +99,14 @@ class Removal:
     @property
     def field(self) -> str:
         """Return the path as text, e.g. "alternate_names[0].citation_list"."""
-        text = ""
-        for part in self.path:
-            text += f"[{part}]" if isinstance(part, int) else f".{part}"
-        return text[1:]
+        return path_text(self.path)
 
 
 def _refers(entry: Any, handle: str) -> bool:
     """Return whether an entry of a list of handles or references has a handle."""
     if isinstance(entry, dict):
+        if entry.get("ref"):
+            return entry["ref"] == handle
         return any(entry.get(key) == handle for key in REF_KEYS)
     return entry == handle
 
@@ -135,29 +139,18 @@ def _filter_list(data: Dict, name: str, target: Tuple[str, str], path: Path) -> 
 
     Returns:
         The removal, or an empty list if there was no such reference.
-
-    Raises:
-        RecordMergeError: If there is a text or an object instead of the list, and
-            it contains the handle.
     """
     entries, (target_type, handle) = data[name], target
     if name == LINK_LIST:
         link = f"gramps://{target_type.capitalize()}/handle/{handle}"
         kept = [
             tag
-            for tag in entries or []
+            for tag in entries
             if not (isinstance(tag, dict) and tag.get("value") == link)
         ]
-    elif not isinstance(entries, list):
-        if entries and handle in str(entries):
-            raise RecordMergeError(
-                f"Nothing was changed: {Removal(path).field} contains the handle "
-                f"{handle}, but is not a list."
-            )
-        return []
     else:
         kept = [entry for entry in entries if not _refers(entry, handle)]
-    if len(kept) == len(entries or []):
+    if len(kept) == len(entries):
         return []
     if name == "event_ref_list":
         _move_event_indices(data, entries, kept)
@@ -197,8 +190,9 @@ def _remove(value: Any, target: Tuple[str, str], path: Path) -> List[Removal]:
             value[name] = "" if name == "place" else None
             removals.append(Removal(here))
             continue
-        is_link_list = name == LINK_LIST and isinstance(value[name], list)
-        if is_link_list or _LIST_TARGETS.get(name) == target[0]:
+        if isinstance(value[name], list) and (
+            name == LINK_LIST or LIST_TARGETS.get(name) == target[0]
+        ):
             removals += _filter_list(value, name, target, here)
         removals += _remove(value[name], target, here)
     return removals
@@ -210,6 +204,8 @@ def remove_references(
     """
     Remove all references to an object from the JSON of another one.
 
+    What is too damaged to change stays, see find_leftover().
+
     Args:
         data: Raw Gramps JSON dict; not modified.
         target_type: Type of the deleted object, e.g. "event".
@@ -217,9 +213,6 @@ def remove_references(
 
     Returns:
         Tuple of the new JSON and the changed fields, in stored order.
-
-    Raises:
-        RecordMergeError: If a reference is in a field too damaged to change.
     """
     data = copy.deepcopy(data)
     return data, _remove(data, (target_type, handle), ())
