@@ -21,7 +21,7 @@ Family detail handler for Gramps MCP operations.
 from ..models.api_calls import ApiCalls
 from ..privacy import LIVING, PrivacyFilter, redact_if_living, redact_person
 from .date_handler import format_date
-from .note_handler import note_preview
+from .note_handler import attached_note_line
 from .place_handler import format_place
 
 
@@ -248,24 +248,9 @@ async def format_family_detail(client, tree_id: str, handle: str) -> str:
 
     # Attached notes section
     result += "\nAttached notes:\n"
-    note_list = family_data.get("note_list", [])
-    if note_list:
-        for note_handle in note_list:
-            try:
-                note_data = await client.make_api_call(
-                    ApiCalls.GET_NOTE, tree_id=tree_id, handle=note_handle
-                )
-                note_type = note_data.get("type", "")
-                note_id = note_data.get("gramps_id", "")
-                # Reason: unlike get_person, which drops all notes of a living
-                # person, the family itself is not redacted.
-                if await privacy.note_hidden(note_handle):
-                    note_text = LIVING
-                else:
-                    note_text = note_preview(note_data)
-                result += f"- {note_type}: {note_text} ({note_id})\n"
-            except Exception:
-                result += f"- Note ({note_handle})\n"
+    for note_handle in family_data.get("note_list") or []:
+        line = await attached_note_line(client, tree_id, note_handle, privacy)
+        result += f"{line}\n"
 
     return result
 

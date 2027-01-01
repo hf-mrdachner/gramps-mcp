@@ -52,6 +52,41 @@ def note_preview(note_data: dict) -> str:
     return text
 
 
+async def attached_note_line(
+    client, tree_id: str, handle: str, privacy: PrivacyFilter
+) -> str:
+    """
+    Return the line of one note in the list of notes of a family or place.
+
+    Args:
+        client: Gramps API client instance.
+        tree_id (str): Family tree identifier.
+        handle (str): Note handle.
+        privacy (PrivacyFilter): Filter that decides whether the text is shown.
+
+    Returns:
+        str: Type, beginning of the text and Gramps ID, or only the handle if the
+            note cannot be read.
+    """
+    from ..models.api_calls import ApiCalls
+
+    try:
+        note_data = await client.make_api_call(
+            ApiCalls.GET_NOTE, tree_id=tree_id, handle=handle
+        )
+        note_type = note_data.get("type", "")
+        note_id = note_data.get("gramps_id", "")
+        # Reason: unlike get_person, which drops all notes of a living person,
+        # families and places themselves are not redacted.
+        if await privacy.note_hidden(handle):
+            note_text = LIVING
+        else:
+            note_text = note_preview(note_data)
+        return f"- {note_type}: {note_text} ({note_id})"
+    except Exception:
+        return f"- Note ({handle})"
+
+
 async def format_note(client, tree_id: str, handle: str) -> str:
     """
     Format note data with text content and type.

@@ -74,6 +74,7 @@ from .merge_persons import (
 from .note_link import (
     add_note_to_family_tool,
     add_note_to_person_tool,
+    add_note_to_place_tool,
     remove_note_from_family_tool,
     remove_note_from_person_tool,
 )
@@ -143,6 +144,7 @@ __all__ = [
     # Note Link Tools (SQLite backend only)
     "add_note_to_person_tool",
     "add_note_to_family_tool",
+    "add_note_to_place_tool",
     "remove_note_from_person_tool",
     "remove_note_from_family_tool",
 ]

@@ -44,6 +44,7 @@ from .models.parameters.link_edit_params import (
     AddEventToPersonParams,
     AddNoteToFamilyParams,
     AddNoteToPersonParams,
+    AddNoteToPlaceParams,
     MoveAttachmentParams,
     RemoveAlternateNameFromPersonParams,
     RemoveChildFromFamilyParams,
@@ -120,6 +121,7 @@ from .tools.citation_link import (
 from .tools.note_link import (
     add_note_to_family_tool,
     add_note_to_person_tool,
+    add_note_to_place_tool,
     remove_note_from_family_tool,
     remove_note_from_person_tool,
 )
@@ -371,6 +373,18 @@ async def _handle_add_note_to_family(args: Dict) -> Any:
     )
 
 
+async def _handle_add_note_to_place(args: Dict) -> Any:
+    """Handler for add_note_to_place."""
+    return await add_note_to_place_tool(
+        place_handle=args.get("place_handle"),
+        place_gramps_id=args.get("place_gramps_id"),
+        note_handle=args.get("note_handle"),
+        note_gramps_id=args.get("note_gramps_id"),
+        text=args.get("text"),
+        type=args.get("type"),
+    )
+
+
 async def _handle_remove_note_from_person(args: Dict) -> Any:
     """Handler for remove_note_from_person."""
     return await remove_note_from_person_tool(
@@ -508,9 +522,9 @@ TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
     },
     "get_place": {
         "description": (
-            "Get place details (type, coordinates, URLs) and all events with persons "
-            "at this place, sorted by date. Use this to see everyone connected to a "
-            "location and to identify duplicate place records."
+            "Get place details (type, coordinates, URLs, attached notes) and all "
+            "events with persons at this place, sorted by date. Use this to see "
+            "everyone connected to a location and to identify duplicate place records."
         ),
         "schema": GetPlaceParams,
         "handler": get_place_tool,
@@ -964,6 +978,14 @@ TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
         ),
         "schema": RemoveNoteFromFamilyParams,
         "handler": _handle_remove_note_from_family,
+    },
+    "add_note_to_place": {
+        "description": (
+            "Link a note to a place. Same three modes as add_note_to_person: link "
+            "existing, create+link, or update+link. SQLite backend only."
+        ),
+        "schema": AddNoteToPlaceParams,
+        "handler": _handle_add_note_to_place,
     },
 }
 

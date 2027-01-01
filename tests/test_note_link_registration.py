@@ -12,6 +12,7 @@ class TestNoteLinkRegistration:
         for name in (
             "add_note_to_person",
             "add_note_to_family",
+            "add_note_to_place",
             "remove_note_from_person",
             "remove_note_from_family",
         ):

@@ -1,6 +1,6 @@
 """Pydantic parameter models for the three link-edit MCP tools."""
 
-from typing import Any, Dict, Literal, Optional
+from typing import Annotated, Any, Dict, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -189,6 +189,42 @@ class RemoveCitationFromEventParams(BaseModel):
     )
 
 
+# Fields that all add_note_to_* tools have in common
+_NoteHandle = Annotated[
+    Optional[str],
+    Field(description="Handle of an existing note to link or update"),
+]
+_NoteGrampsId = Annotated[
+    Optional[str],
+    Field(
+        description=(
+            "Gramps ID of an existing note (e.g. 'N0001'). "
+            "Alternative to note_handle."
+        )
+    ),
+]
+_NoteText = Annotated[
+    Optional[str],
+    Field(
+        description=(
+            "Note text. Required when note_handle/note_gramps_id are both omitted "
+            "(creates a new note). If given together with note_handle/note_gramps_id, "
+            "overwrites the existing note's text."
+        )
+    ),
+]
+_NoteType = Annotated[
+    Optional[str],
+    Field(
+        description=(
+            "Note type (e.g. 'Research'). Required when note_handle/note_gramps_id "
+            "are both omitted (creates a new note). If given with note_handle/"
+            "note_gramps_id, overwrites the existing note's type."
+        )
+    ),
+]
+
+
 class AddNoteToPersonParams(BaseModel):
     """Parameters for add_note_to_person tool."""
 
@@ -199,32 +235,10 @@ class AddNoteToPersonParams(BaseModel):
             "Gramps ID of the person (e.g. 'I0001'). Alternative to person_handle."
         ),
     )
-    note_handle: Optional[str] = Field(
-        None, description="Handle of an existing note to link or update"
-    )
-    note_gramps_id: Optional[str] = Field(
-        None,
-        description=(
-            "Gramps ID of an existing note (e.g. 'N0001'). "
-            "Alternative to note_handle."
-        ),
-    )
-    text: Optional[str] = Field(
-        None,
-        description=(
-            "Note text. Required when note_handle/note_gramps_id are both omitted "
-            "(creates a new note). If given together with note_handle/note_gramps_id, "
-            "overwrites the existing note's text."
-        ),
-    )
-    type: Optional[str] = Field(
-        None,
-        description=(
-            "Note type (e.g. 'Research'). Required when note_handle/note_gramps_id "
-            "are both omitted (creates a new note). If given with note_handle/"
-            "note_gramps_id, overwrites the existing note's type."
-        ),
-    )
+    note_handle: _NoteHandle = None
+    note_gramps_id: _NoteGrampsId = None
+    text: _NoteText = None
+    type: _NoteType = None
 
 
 class AddNoteToFamilyParams(BaseModel):
@@ -237,32 +251,26 @@ class AddNoteToFamilyParams(BaseModel):
             "Gramps ID of the family (e.g. 'F0001'). Alternative to family_handle."
         ),
     )
-    note_handle: Optional[str] = Field(
-        None, description="Handle of an existing note to link or update"
-    )
-    note_gramps_id: Optional[str] = Field(
+    note_handle: _NoteHandle = None
+    note_gramps_id: _NoteGrampsId = None
+    text: _NoteText = None
+    type: _NoteType = None
+
+
+class AddNoteToPlaceParams(BaseModel):
+    """Parameters for add_note_to_place tool."""
+
+    place_handle: Optional[str] = Field(None, description="Handle of the place")
+    place_gramps_id: Optional[str] = Field(
         None,
         description=(
-            "Gramps ID of an existing note (e.g. 'N0001'). "
-            "Alternative to note_handle."
+            "Gramps ID of the place (e.g. 'P0001'). Alternative to place_handle."
         ),
     )
-    text: Optional[str] = Field(
-        None,
-        description=(
-            "Note text. Required when note_handle/note_gramps_id are both omitted "
-            "(creates a new note). If given together with note_handle/note_gramps_id, "
-            "overwrites the existing note's text."
-        ),
-    )
-    type: Optional[str] = Field(
-        None,
-        description=(
-            "Note type (e.g. 'Research'). Required when note_handle/note_gramps_id "
-            "are both omitted (creates a new note). If given with note_handle/"
-            "note_gramps_id, overwrites the existing note's type."
-        ),
-    )
+    note_handle: _NoteHandle = None
+    note_gramps_id: _NoteGrampsId = None
+    text: _NoteText = None
+    type: _NoteType = None
 
 
 class RemoveNoteFromPersonParams(BaseModel):
