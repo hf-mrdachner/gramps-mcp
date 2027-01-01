@@ -522,8 +522,8 @@ TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
     },
     "get_place": {
         "description": (
-            "Get place details (type, coordinates, URLs, attached notes) and all events "
-            "with persons at this place, sorted by date. Use this to see everyone "
+            "Get place details (type, coordinates, URLs, attached notes) and all "
+            "events with persons at this place, sorted by date. Use this to see everyone "
             "connected to a location and to identify duplicate place records."
         ),
         "schema": GetPlaceParams,
